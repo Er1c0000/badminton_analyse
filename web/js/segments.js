@@ -11,13 +11,17 @@ export const segs = {
   loadedFrom: '',
   cur: -1,            // 当前回合在 list 里的下标
 
+  reviewedUntil: 0,   // 人工已核对到哪个时刻（秒）：之前用人工结果，之后用最新自动结果
+
   async load(videoId) {
     this.raw = await api.segments(videoId);
     this.list = this.raw.segments.map(s => ({ ...s }));
-    this.loadedFrom = this.raw.loaded_from;
+    this.loadedFrom = (this.raw.sources || []).join(' + ');
+    this.reviewedUntil = this.raw.reviewed_until ?? null;   // null：旧文件，整段视为已核对
     this.dirty = false; this.cur = -1;
     this.sort(); emit('segments', this);
   },
+  setReviewed(t) { this.reviewedUntil = +t.toFixed(2); this.dirty = true; emit('segments', this); return null; },
   clear() { this.raw = null; this.list = []; this.dirty = false; this.cur = -1; emit('segments', this); },
 
   sort() {
@@ -72,10 +76,12 @@ export const segs = {
   },
 
   async save(videoId) {
-    const body = { ...this.raw, segments: this.list.map((s, i) => ({ ...s, id: i + 1 })), edited: new Date().toISOString() };
-    delete body.loaded_from;
+    const body = { ...this.raw, segments: this.list.map((s, i) => ({ ...s, id: i + 1 })),
+                   reviewed_until: this.reviewedUntil, edited: new Date().toISOString() };
+    delete body.sources;
     const r = await api.saveSegments(videoId, body);
-    this.dirty = false; this.loadedFrom = r.saved; emit('segments', this);
+    this.loadedFrom = this.reviewedUntil == null ? r.saved : `${r.saved} + 自动结果（${this.reviewedUntil.toFixed(0)} 秒之后）`;
+    this.dirty = false; emit('segments', this);
     return r.saved;
   },
 

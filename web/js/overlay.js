@@ -50,7 +50,7 @@ export async function setLayer(id, on_) {
 
 export function renderToggles() {
   const box = document.getElementById('layerToggles');
-  box.querySelectorAll('label').forEach(x => x.remove());
+  box.querySelectorAll('label, button').forEach(x => x.remove());
   for (const l of layers) {
     const ok = state.video ? l.available(state.video) : false;
     const lab = document.createElement('label');
@@ -59,10 +59,17 @@ export function renderToggles() {
     lab.innerHTML = `<input type="checkbox" ${state.layers[l.id] ? 'checked' : ''} ${ok === true ? '' : 'disabled'}> ${l.label}`;
     lab.querySelector('input').onchange = e => setLayer(l.id, e.target.checked);
     box.appendChild(lab);
+    if (l.id === 'roi' && ok === true) {
+      const b = document.createElement('button');
+      b.textContent = '编辑'; b.title = '手动调整主场选区的顶点';
+      b.onclick = () => startRoiEdit();
+      box.appendChild(b);
+    }
   }
 }
 
 export async function onVideoChanged() {
+  if (edit.on) stopRoiEdit();
   for (const k of Object.keys(loaded)) delete loaded[k];
   renderToggles();
   for (const l of layers) if (state.layers[l.id] && l.available(state.video) === true) await setLayer(l.id, true);
@@ -74,17 +81,103 @@ on('segments', () => redraw());
 window.addEventListener('resize', () => { fit(); redraw(); });
 video.addEventListener('loadedmetadata', () => { fit(); redraw(); });
 
-// ---------- 图层：主场选区 ----------
+// ---------- 图层：主场选区（可手动编辑） ----------
 let roi = null;
+const edit = { on: false, pts: null, drag: -1, hover: -1 };
+const HANDLE = 7;   // 顶点手柄半径（屏幕像素）
+
 registerLayer({
   id: 'roi', label: '主场选区',
   available: v => v.has.roi || `缺少 configs/${v.id}_roi.json`,
   async load(id) { roi = await api.roi(id); },
   draw(ctx, _t, s) {
-    if (!roi) return;
-    ctx.strokeStyle = COLORS.roi; ctx.lineWidth = 2; ctx.setLineDash([8, 5]);
+    const pts = edit.on ? edit.pts : roi?.polygon_px;
+    if (!pts) return;
     ctx.beginPath();
-    roi.polygon_px.forEach(([x, y], i) => (i ? ctx.lineTo(x * s, y * s) : ctx.moveTo(x * s, y * s)));
-    ctx.closePath(); ctx.stroke();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x * s, y * s) : ctx.moveTo(x * s, y * s)));
+    ctx.closePath();
+    if (edit.on) { ctx.fillStyle = 'rgba(242,204,96,0.12)'; ctx.fill(); }
+    ctx.strokeStyle = COLORS.roi; ctx.lineWidth = 2; ctx.setLineDash(edit.on ? [] : [8, 5]); ctx.stroke();
+    if (!edit.on) return;
+    ctx.setLineDash([]);
+    pts.forEach(([x, y], i) => {
+      ctx.beginPath(); ctx.arc(x * s, y * s, HANDLE, 0, Math.PI * 2);
+      ctx.fillStyle = i === edit.drag || i === edit.hover ? '#ffffff' : COLORS.roi; ctx.fill();
+      ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke();
+    });
   },
 });
+
+const editBar = document.createElement('div');
+editBar.id = 'roiEditBar';
+editBar.innerHTML = `<b>编辑主场选区</b>　拖动顶点移动 · 双击边线加点 · 右键顶点删除
+  <button id="roiSave">保存</button><button id="roiCancel">取消</button>`;
+document.getElementById('vwrap').appendChild(editBar);
+
+function scaleNow() { return video.videoWidth ? video.clientWidth / video.videoWidth : 1; }
+function toVideo(e) { const s = scaleNow(); return [e.offsetX / s, e.offsetY / s]; }
+function hit(e) {
+  const s = scaleNow();
+  return edit.pts.findIndex(([x, y]) => Math.hypot(x * s - e.offsetX, y * s - e.offsetY) <= HANDLE + 3);
+}
+function clamp([x, y]) { return [Math.min(Math.max(x, 0), video.videoWidth), Math.min(Math.max(y, 0), video.videoHeight)]; }
+
+export async function startRoiEdit() {
+  if (!state.video?.has.roi) { toast('这个视频还没有主场选区文件'); return; }
+  if (!state.layers.roi) { await setLayer('roi', true); renderToggles(); }
+  video.pause();
+  edit.on = true; edit.pts = roi.polygon_px.map(p => [...p]); edit.drag = edit.hover = -1;
+  canvas.style.pointerEvents = 'auto'; canvas.style.cursor = 'crosshair';
+  document.body.classList.add('roi-editing');
+  redraw();
+}
+function stopRoiEdit() {
+  edit.on = false; edit.pts = null; canvas.style.pointerEvents = 'none'; canvas.style.cursor = '';
+  document.body.classList.remove('roi-editing'); redraw();
+}
+export function roiEditing() { return edit.on; }
+
+canvas.addEventListener('mousedown', e => {
+  if (!edit.on || e.button !== 0) return;
+  edit.drag = hit(e); e.preventDefault();
+});
+canvas.addEventListener('mousemove', e => {
+  if (!edit.on) return;
+  if (edit.drag >= 0) { edit.pts[edit.drag] = clamp(toVideo(e)).map(v => +v.toFixed(1)); }
+  else { const h = hit(e); if (h !== edit.hover) { edit.hover = h; canvas.style.cursor = h >= 0 ? 'grab' : 'crosshair'; } }
+  redraw();
+});
+window.addEventListener('mouseup', () => { edit.drag = -1; });
+canvas.addEventListener('dblclick', e => {
+  if (!edit.on) return;
+  const [px, py] = toVideo(e);
+  let best = -1, bestD = Infinity;   // 找离点击位置最近的边，在那条边上插入新顶点
+  edit.pts.forEach(([x1, y1], i) => {
+    const [x2, y2] = edit.pts[(i + 1) % edit.pts.length];
+    const len2 = (x2 - x1) ** 2 + (y2 - y1) ** 2 || 1;
+    const u = Math.max(0, Math.min(1, ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / len2));
+    const d = Math.hypot(px - (x1 + u * (x2 - x1)), py - (y1 + u * (y2 - y1)));
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  edit.pts.splice(best + 1, 0, clamp([px, py]).map(v => +v.toFixed(1)));
+  redraw();
+});
+canvas.addEventListener('contextmenu', e => {
+  if (!edit.on) return;
+  e.preventDefault();
+  const h = hit(e);
+  if (h < 0) return;
+  if (edit.pts.length <= 3) { toast('至少要保留 3 个顶点'); return; }
+  edit.pts.splice(h, 1); edit.hover = -1; redraw();
+});
+editBar.querySelector('#roiCancel').onclick = () => { stopRoiEdit(); toast('已取消，选区没有改动'); };
+editBar.querySelector('#roiSave').onclick = async () => {
+  try {
+    const r = await api.saveRoi(state.video.id, {
+      polygon_px: edit.pts, image_size: [video.videoWidth, video.videoHeight], edited: new Date().toISOString(),
+    });
+    roi.polygon_px = r.polygon_px;
+    stopRoiEdit();
+    toast(`选区已保存到 ${r.saved}。切割结果还是按旧选区算的，要更新请运行 .\\run.bat segment ${state.video.id}`);
+  } catch (err) { toast(`保存失败：${err.message}`); }
+};

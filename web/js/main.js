@@ -1,6 +1,6 @@
 // 入口：加载视频列表，搭视图按钮、图层开关、回合列表，处理视频切换和保存。
 import { state, on, fmt, toast, status } from './state.js';
-import { api } from './api.js';
+import { api, checkBackend } from './api.js';
 import { segs } from './segments.js';
 import { player } from './player.js';
 import { renderToggles, onVideoChanged } from './overlay.js';
@@ -93,6 +93,14 @@ function syncUrl() {
   const q = new URLSearchParams({ video: state.video?.id || '', view: state.view });
   history.replaceState(null, '', `/?${q}`);
 }
+
+// ---------- 后端版本检查：代码更新后提示重启 ----------
+async function watchBackend() {
+  const msg = await checkBackend();
+  const el = document.getElementById('banner');
+  el.textContent = msg || ''; el.classList.toggle('show', !!msg);
+}
+watchBackend(); setInterval(watchBackend, 15000);
 
 // ---------- 启动 ----------
 async function init() {

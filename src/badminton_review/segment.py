@@ -20,7 +20,7 @@ from matplotlib.path import Path as MplPath
 from scipy.ndimage import median_filter, uniform_filter1d
 from scipy.optimize import linear_sum_assignment
 
-from .paths import CONFIGS_DIR, LABELS_DIR, output_dir
+from .paths import CONFIGS_DIR, LABELS_DIR, ROOT, output_dir
 
 
 @dataclass
@@ -185,12 +185,39 @@ def save_segments(video_id: str, segments: list[dict], params: SegmentParams, du
     return path
 
 
+def merged_segments(video_id: str) -> dict:
+    """合并人工核对结果和最新的自动结果。
+
+    labels/<编号>_segments.json 里的 reviewed_until（秒）表示“人工已核对到这个时刻”：
+    - 起点早于它的回合用人工结果（含已删除标记）
+    - 起点不早于它的回合用 outputs/<编号>/segments.json 的最新自动结果
+    没有 reviewed_until 的旧文件按“整段都已核对”处理。
+    返回和 segments.json 同结构的 dict，另加 reviewed_until、sources。
+    """
+    auto_path = output_dir(video_id) / "segments.json"
+    manual_path = LABELS_DIR / f"{video_id}_segments.json"
+    auto = json.loads(auto_path.read_text(encoding="utf-8")) if auto_path.exists() else None
+    if not manual_path.exists():
+        if auto is None:
+            raise FileNotFoundError(f"还没有切片结果，先运行 .\\run.bat segment {video_id}")
+        return {**auto, "reviewed_until": 0.0, "sources": [auto_path.relative_to(ROOT).as_posix()]}
+    manual = json.loads(manual_path.read_text(encoding="utf-8"))
+    until = manual.get("reviewed_until")
+    if until is None or auto is None:
+        return {**manual, "reviewed_until": until, "sources": [manual_path.relative_to(ROOT).as_posix()]}
+    segs = [s for s in manual["segments"] if s["start_s"] < until]
+    segs += [{**s, "source": s.get("source", "auto")} for s in auto["segments"] if s["start_s"] >= until]
+    segs.sort(key=lambda s: s["start_s"])
+    for i, s in enumerate(segs, 1):
+        s["id"] = i
+    out = {**auto, **{k: v for k, v in manual.items() if k != "segments"}, "segments": segs}
+    out["sources"] = [manual_path.relative_to(ROOT).as_posix(), auto_path.relative_to(ROOT).as_posix()]
+    return out
+
+
 def load_final_segments(video_id: str) -> list[dict]:
-    """人工修正优先：labels/<编号>_segments.json 存在就用它，否则用自动结果。"""
-    manual = LABELS_DIR / f"{video_id}_segments.json"
-    path = manual if manual.exists() else output_dir(video_id) / "segments.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return [s for s in data["segments"] if not s.get("deleted")]
+    """导出用：合并后去掉已删除的回合。"""
+    return [s for s in merged_segments(video_id)["segments"] if not s.get("deleted")]
 
 
 def save_signals_csv(video_id: str, sig: Signals) -> Path:

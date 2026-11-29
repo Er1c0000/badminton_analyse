@@ -55,6 +55,11 @@ video { max-width: 100%; max-height: 100%; display: block; }
 #overlay { position: absolute; pointer-events: none; }
 #badge { position: absolute; top: 10px; left: 12px; background: rgba(0,0,0,.65); padding: 3px 10px; border-radius: 4px; font-size: 16px; }
 #badge:empty { display: none; }
+#roiEditBar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); background: rgba(20,20,20,.92); border: 1px solid #f2cc60; border-radius: 6px; padding: 5px 12px; display: none; gap: 8px; align-items: center; z-index: 5; white-space: nowrap; }
+body.roi-editing #roiEditBar { display: flex; }
+#banner { position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 20; background: #5a1d1d; border: 1px solid var(--del); border-top: none; border-radius: 0 0 6px 6px; padding: 4px 14px; display: none; }
+#banner.show { display: block; }
+body.roi-editing #badge { display: none; }
 #toast { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); background: rgba(30,30,30,.9); border: 1px solid var(--line); padding: 4px 14px; border-radius: 4px; opacity: 0; transition: opacity .3s; pointer-events: none; }
 #toast.show { opacity: 1; }
 

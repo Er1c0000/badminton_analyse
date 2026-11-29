@@ -71,6 +71,9 @@ export function drawTimeline() {
     ctx.fillRect(x(s.start_s), 7, Math.max(1.5, x(s.end_s) - x(s.start_s)), h - 14);
   });
   ctx.globalAlpha = 1;
+  // 已核对范围：顶部蓝线
+  const rv = segs.reviewedUntil == null ? (segs.list.length ? dur : 0) : segs.reviewedUntil;
+  if (rv > 0) { ctx.fillStyle = COLORS.manual; ctx.fillRect(0, 1, x(rv), 3); }
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(Math.round(x(state.time)) - 1, 0, 2, h);
   // 每分钟一个刻度
@@ -107,6 +110,7 @@ document.addEventListener('keydown', e => {
     case ']': report(segs.setEnd(t), `终点 → ${fmt.mmss(t)}`); break;
     case 'n': case 'N': report(segs.add(t), '新建一分（默认 5 秒），用 [ ] 调整起止'); break;
     case 'Delete': case 'Backspace': report(segs.toggleDelete(), '已切换删除状态'); break;
+    case 'r': case 'R': report(segs.setReviewed(t), `已核对到 → ${fmt.mmss(t)}（按 S 保存）`); break;
     case 's': case 'S': emit('saveRequest'); break;
     default: return;
   }

@@ -9,6 +9,7 @@ GET  /api/videos                    视频列表和各自已有的数据
 GET  /api/<编号>/segments            当前用的切片：有人工修正用人工的，否则用自动的
 POST /api/<编号>/segments            保存人工修正到 labels/<编号>_segments.json
 GET  /api/<编号>/roi                 主场选区
+POST /api/<编号>/roi                 保存手动调整后的主场选区到 configs/<编号>_roi.json（configs 在 git 里，可回退）
 GET  /api/<编号>/data/<名字>          outputs/<编号>/web/<名字>.json（build-web 生成）
 """
 from __future__ import annotations
@@ -25,6 +26,16 @@ from .paths import CONFIGS_DIR, LABELS_DIR, OUTPUTS_DIR, RAW_DIR, ROOT, resolve_
 
 WEB_DIR = ROOT / "web"
 ID_RE = r"([A-Za-z0-9]+)"
+
+
+def code_version() -> str:
+    """后端代码版本：src/badminton_review 下 .py 文件的最新修改时间。
+    页面拿它和服务器启动时的版本比较，不一致就提示重启（Python 服务器不会自动加载新代码）。"""
+    pkg = Path(__file__).parent
+    return str(int(max(p.stat().st_mtime for p in pkg.glob("*.py"))))
+
+
+STARTED_VERSION = code_version()
 
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
@@ -149,6 +160,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._file(resolve_video(m.group(1)), cache=True)
             except FileNotFoundError as exc:
                 return self._error(404, str(exc))
+        if p == "/api/version":
+            return self._json({"running": STARTED_VERSION, "on_disk": code_version()})
         if p == "/api/videos":
             return self._json({"videos": [video_info(v) for v in video_ids()]})
         if m := re.fullmatch(rf"/api/{ID_RE}/segments", p):
@@ -167,10 +180,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p = urlparse(self.path).path
+        if m := re.fullmatch(rf"/api/{ID_RE}/roi", p):
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
+            return self._save_roi(m.group(1), data)
         if m := re.fullmatch(rf"/api/{ID_RE}/segments", p):
             vid = m.group(1)
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
-            for k in ("loaded_from", "video_url"):
+            for k in ("loaded_from", "video_url", "sources"):
                 data.pop(k, None)
             LABELS_DIR.mkdir(exist_ok=True)
             path = LABELS_DIR / f"{vid}_segments.json"
@@ -179,15 +195,35 @@ class Handler(BaseHTTPRequestHandler):
         return self._error(404, "not found")
 
     def _get_segments(self, vid: str, query: dict) -> None:
-        auto = OUTPUTS_DIR / vid / "segments.json"
-        manual = LABELS_DIR / f"{vid}_segments.json"
+        from .segment import merged_segments
         want = (query.get("source") or ["final"])[0]
-        src = auto if want == "auto" else (manual if manual.exists() else auto)
-        if not src.exists():
-            return self._error(404, f"还没有切片结果，先运行 .\\run.bat segment {vid}")
-        data = json.loads(src.read_text(encoding="utf-8"))
-        data["loaded_from"] = src.relative_to(ROOT).as_posix()
-        return self._json(data)
+        auto = OUTPUTS_DIR / vid / "segments.json"
+        if want == "auto":
+            if not auto.exists():
+                return self._error(404, f"还没有切片结果，先运行 .\\run.bat segment {vid}")
+            data = json.loads(auto.read_text(encoding="utf-8"))
+            data["sources"] = [auto.relative_to(ROOT).as_posix()]
+            return self._json(data)
+        try:
+            return self._json(merged_segments(vid))
+        except FileNotFoundError as exc:
+            return self._error(404, str(exc))
+
+    def _save_roi(self, vid: str, data: dict) -> None:
+        path = CONFIGS_DIR / f"{vid}_roi.json"
+        old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"video_id": vid}
+        poly = data.get("polygon_px")
+        if not isinstance(poly, list) or len(poly) < 3 or not all(
+                isinstance(p, list) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p) for p in poly):
+            return self._error(400, "选区至少要 3 个点，每个点是 [x, y]")
+        w, h = data.get("image_size") or old.get("image_size") or [None, None]
+        if w and h:
+            poly = [[round(min(max(x, 0), w), 1), round(min(max(y, 0), h), 1)] for x, y in poly]
+        old.update({"polygon_px": poly, "edited": data.get("edited"), "edited_by": "manual (workbench)"})
+        if w and h:
+            old["image_size"] = [w, h]
+        path.write_text(json.dumps(old, ensure_ascii=False, indent=2), encoding="utf-8")
+        return self._json({"saved": path.relative_to(ROOT).as_posix(), "polygon_px": poly})
 
 
 def serve(video_id: str | None = None, view: str | None = None, port: int = 8000, open_browser: bool = True) -> None:

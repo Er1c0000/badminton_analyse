@@ -24,6 +24,7 @@ let toastTimer = null;
 export function toast(text) {
   const el = document.getElementById('toast');
   el.textContent = text; el.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  // 长提示（比如出错说明）多停留一会儿：约每 12 个字 1 秒，2.2–10 秒
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), Math.min(10000, Math.max(2200, text.length * 85)));
 }
 export function status(text) { document.getElementById('status').textContent = text; }
