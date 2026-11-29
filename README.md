@@ -1,0 +1,35 @@
+# 羽毛球双打复盘工具
+
+自用、离线、半自动的羽毛球双打录像复盘工具。当前能做的：
+
+- **片段切割**：自动切出每一分（发球前 1–2 秒到球落地），去掉分与分之间的空闲时间
+- **复盘页**：本地网页里逐分查看、连播跳过空闲、用快捷键修正每一分的起止
+- **导出**：去掉空闲时间的合集视频、逐分短片、字幕
+
+计划中的功能（球路、四人站位、阵型）见 [docs/roadmap.md](docs/roadmap.md)，开源方案的验证记录见 [docs/plan.md](docs/plan.md)。
+
+## 环境
+
+Windows 10、Python 3.12，只用 CPU（AMD 显卡，没有 CUDA）。
+
+```powershell
+python -m venv .venv
+.venv\Scripts\pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+.venv\Scripts\pip install -r requirements.txt
+```
+
+模型权重按 [models/README.md](models/README.md) 下载。本机开发时暂时复用 `validation/Badminton-Tracker/.venv`，`run.bat` 默认指向它。
+
+## 用法
+
+视频放在 `videos/raw/`，命名规则见 [videos/README.md](videos/README.md)。视频编号是文件名的第一段，比如 `doubles01`。
+
+```powershell
+.\run.bat detect  doubles01                       # 人体检测（整图）
+.\run.bat detect  doubles01 --crop 60,300,1000,540 --imgsz 1280 --tag far   # 远端区域放大检测
+.\run.bat segment doubles01                       # 切出每一分
+.\run.bat review  doubles01                       # 打开复盘页，检查和修正
+.\run.bat export  doubles01 [--clips]             # 导出合集视频和字幕
+```
+
+主场选区在 `configs/<编号>_roi.json`。结果写到 `outputs/<编号>/`，人工修正写到 `labels/`。这两个目录和视频都不进仓库。

@@ -1,0 +1,67 @@
+# CLAUDE.md
+
+羽毛球双打复盘工具，自用、离线、半自动。路线见 [docs/roadmap.md](docs/roadmap.md)，开源方案的验证记录见 [docs/plan.md](docs/plan.md)，素材清单见 [videos/README.md](videos/README.md)。
+
+## 项目范围
+
+- 优先级：双打的**球路和跑位**排第一，动作分析排第二，球速暂缓。
+- 首版的默认流程是“模型给候选，人工确认或修正”，不追求全自动。
+- 自用，不考虑许可证和产品化。
+
+## 环境
+
+- Windows 10、Git Bash、Python 3.12。显卡是 AMD RX 6750 GRE，**没有 CUDA，也用不了 ROCm**。不要写依赖 `cuda` 的代码，也不要安装 CUDA 版的 torch。
+- 推理用 CPU，或者导出 ONNX 后用 `onnxruntime-directml`。需要 GPU 训练时，告诉用户去租云 GPU，不在本机尝试。
+- 每个子项目用自己的 venv。安装新包前先说明要装什么、装到哪个 venv。
+- 长时间任务（整段视频推理）放到后台跑，先用 5 秒短片验证流程再跑全片。
+- **长任务必须让用户看得到进度**，超过约 30 秒的都算长任务：
+  - 代码里的长循环一律用 `badminton_review.progress.Progress`，显示进度条、百分比、已用时间、剩余时间和速度。临时写的探索脚本也要至少每 10 秒打印一次进度。
+  - 启动前告诉用户在跑什么、预计要多久、日志在哪个文件。
+  - 后台任务启动后，用 Monitor 把进度行推送到对话里，过滤条件要同时包含进度行和报错（Traceback、Error）。
+  - 前台跑的命令如果预计超过 1 分钟，改成后台加 Monitor，不要让用户对着没有输出的界面干等。
+
+## 目录约定
+
+```
+CLAUDE.md
+docs/          plan.md（验证记录）、roadmap.md（开发计划）
+videos/raw/    原始素材，只读
+videos/clips/  剪出的短片，附 _provenance.json
+configs/       球场标定等配置，按视频编号命名，如 doubles02_court.json
+labels/        人工标注和修正，如 doubles02_id_fixes.json
+outputs/<编号>/ 生成结果，如 outputs/doubles02/composite.mp4
+src/badminton_review/  自己的代码，入口 python -m badminton_review <子命令> <编号>
+models/        模型权重（yolo11n-pose.pt，SHA256 见 validation/Badminton-Tracker/models/pose_manifest.json）
+run.bat        Windows 下的启动脚本，PowerShell 里要写成 .\run.bat review doubles01
+working/       临时文件、日志、探索图，可以随时删
+validation/    第三方基线
+```
+
+- Python 环境暂时复用 `validation/Badminton-Tracker/.venv`，它已经装好 ultralytics、PyAV、numpy、scipy；需要 `PYTHONPATH=src`。依赖变多以后再建项目自己的 venv。
+
+- 视频编号就是文件名的第一段，比如 `doubles02`。命名规则和素材清单见 `videos/README.md`，新增素材时要同步登记，包括原文件名和 SHA256。
+- `videos/raw/` 里的视频不要覆盖或重新编码。改名或移动要用户同意，并更新 `videos/README.md` 和所有引用它的文档。
+- `validation/Badminton-Tracker/` 是第三方仓库（提交 `34eeaea`），只用来做基线对照。**不要改它的源码**，需要的功能在我们自己的代码里重写或调用。它的 `data/*_provenance.json` 里记录的是素材改名前的路径，用 SHA256 对应。
+- 根目录是 git 仓库，远程仓库是 `https://github.com/Er1c0000/badminton_analyse.git`。视频、`outputs/`、`working/`、`labels/`、模型权重和 `validation/` 都已经写进 `.gitignore`，不进仓库。只有用户要求时才提交和推送。
+
+## 数据与坐标
+
+- 时间一律用**原片时间戳和帧号**。短片要同时记录偏移，报告里写原片时间。
+- 像素坐标的原点在左上角，以原片分辨率为准。
+- 球场坐标用米：x 为横向 0–6.10（从近端看，左侧双打边线为 0），y 为纵向 0–13.40（近端底线为 0），网在 y = 6.70。
+- 空中的球不能用地面单应映射到球场坐标。球路的起点和终点用击球人或接球人的脚点，或者落地点。
+- 输出格式以 roadmap.md 附录里的 `shots.json` 为准，改字段时同步更新附录。
+- 人工修正存成单独的文件（`labels/*_corrections.json`），**不覆盖模型原始输出**。
+
+## 验证与报告
+
+- 指标在 roadmap.md 里定好的样本上计算。开发集用来调参，**留出集不能用来调参**。
+- 报告数字时写明分母和容差，例如“113/150 帧出点”“±3 帧内召回 85%”。
+- 区分模型原始检出、插值补全和人工标注，三者不能混在一起算指标。
+- 没有实际跑过的就写“未验证”，不要根据文档推断效果。
+- 每完成一个阶段，在 roadmap.md 里勾选进度，把实测结果和结论写进 plan.md 的验证记录。
+
+## 文档
+
+- 文档用中文，写得简洁具体，结论写在前面。引用开源项目时附链接。
+- 视频里有真人，不要把视频、截图或标注上传到任何外部服务，包括 GitHub。新增会产生截图或视频的目录时，要同步更新 `.gitignore`。

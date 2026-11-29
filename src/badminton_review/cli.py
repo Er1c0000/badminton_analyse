@@ -1,0 +1,100 @@
+"""命令行入口：python -m badminton_review <子命令> <视频编号>
+
+典型流程（以 doubles01 为例）：
+  detect   doubles01                                  整图人体检测
+  detect   doubles01 --crop x0,y0,x1,y1 --imgsz 1280 --tag far   远端放大检测（可选）
+  segment  doubles01                                  切出每一分 -> outputs/doubles01/segments.json
+  review   doubles01                                  打开复盘页，检查和修正 -> labels/doubles01_segments.json
+  export   doubles01 [--clips]                        导出去掉空闲时间的合集视频和字幕
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+
+def main(argv: list[str] | None = None) -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    parser = argparse.ArgumentParser(prog="badminton_review")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("detect", help="采样跑人体姿态检测")
+    p.add_argument("video_id")
+    p.add_argument("--fps", type=float, default=10.0)
+    p.add_argument("--imgsz", type=int, default=960)
+    p.add_argument("--threads", type=int, default=8)
+    p.add_argument("--limit", type=float, default=None, help="只处理前 N 秒，用于试跑")
+    p.add_argument("--crop", type=str, default=None, help="只检测区域 x0,y0,x1,y1（原图像素），用于放大远处的人")
+    p.add_argument("--tag", type=str, default="", help="输出文件后缀，如 far -> persons_far.csv")
+
+    p = sub.add_parser("segment", help="切出每一分（发球到死球）")
+    p.add_argument("video_id")
+    p.add_argument("--no-audio", action="store_true", help="不用音频击球声")
+    p.add_argument("--set", nargs="*", default=[], metavar="参数=值", help="覆盖 SegmentParams，如 on_threshold=1.5")
+
+    p = sub.add_parser("review", help="打开复盘页")
+    p.add_argument("video_id")
+    p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--no-browser", action="store_true")
+
+    p = sub.add_parser("export", help="导出合集视频、字幕（人工修正优先）")
+    p.add_argument("video_id")
+    p.add_argument("--clips", action="store_true", help="同时导出每一分的单独短片")
+    p.add_argument("--srt-only", action="store_true", help="只生成字幕，不导出视频")
+
+    args = parser.parse_args(argv)
+    if args.cmd == "detect":
+        from .detect import run_detect
+        crop = tuple(int(v) for v in args.crop.split(",")) if args.crop else None
+        run_detect(args.video_id, sample_fps=args.fps, imgsz=args.imgsz, threads=args.threads, limit_s=args.limit,
+                   crop=crop, tag=args.tag)
+
+    elif args.cmd == "segment":
+        from dataclasses import fields
+        from .paths import output_dir
+        from .segment import SegmentParams, compute_signals, find_segments, save_segments, save_signals_csv
+        from .export import write_srt_original
+        params = SegmentParams()
+        types = {f.name: f.type for f in fields(SegmentParams)}
+        for kv in args.set:
+            k, v = kv.split("=", 1)
+            if k not in types:
+                raise SystemExit(f"未知参数 {k}，可用：{', '.join(types)}")
+            setattr(params, k, int(v) if types[k] in (int, "int") else float(v))
+        meta = json.loads((output_dir(args.video_id) / "persons_meta.json").read_text(encoding="utf-8"))
+        duration = float(meta["duration_s"])
+        print(f"[segment] 计算运动量{'' if args.no_audio else '和击球声'}…", flush=True)
+        sig = compute_signals(args.video_id, params, use_audio=not args.no_audio)
+        segs = find_segments(sig, params, duration)
+        save_signals_csv(args.video_id, sig)
+        path = save_segments(args.video_id, segs, params, duration)
+        write_srt_original(args.video_id, segs, duration)
+        kept = sum(s["end_s"] - s["start_s"] for s in segs)
+        print(f"[segment] 切出 {len(segs)} 分，保留 {kept / 60:.1f} 分钟 / 原片 {duration / 60:.1f} 分钟"
+              f"（{kept / duration * 100:.0f}%）-> {path}", flush=True)
+
+    elif args.cmd == "review":
+        from .review import serve
+        serve(args.video_id, port=args.port, open_browser=not args.no_browser)
+
+    elif args.cmd == "export":
+        from .export import export_clips, export_condensed, write_srt_condensed, write_srt_original
+        from .paths import output_dir
+        from .segment import load_final_segments
+        segs = sorted(load_final_segments(args.video_id), key=lambda s: s["start_s"])
+        for i, s in enumerate(segs, 1):
+            s["id"] = i
+        meta = json.loads((output_dir(args.video_id) / "persons_meta.json").read_text(encoding="utf-8"))
+        write_srt_original(args.video_id, segs, float(meta["duration_s"]))
+        write_srt_condensed(args.video_id, segs)
+        print(f"[export] 字幕已生成，共 {len(segs)} 分", flush=True)
+        if not args.srt_only:
+            export_condensed(args.video_id, segs)
+            if args.clips:
+                export_clips(args.video_id, segs)
+
+
+if __name__ == "__main__":
+    main()

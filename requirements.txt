@@ -1,0 +1,9 @@
+# CPU 版 torch：pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+torch
+torchvision
+ultralytics>=8.3
+av>=12
+numpy
+scipy
+matplotlib
+pillow

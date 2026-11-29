@@ -1,0 +1,22 @@
+# 原始素材和派生结果：视频里有真人，且体积大，不进仓库
+videos/**/*.mp4
+videos/**/*.mov
+outputs/
+working/
+labels/
+
+# 模型权重：按 models/README.md 下载
+models/*.pt
+models/*.onnx
+
+# 第三方基线（自带 git 仓库和虚拟环境）
+validation/
+
+# Python / 工具
+__pycache__/
+*.pyc
+.venv/
+Ultralytics/
+
+# 本地设置
+.claude/settings.local.json
