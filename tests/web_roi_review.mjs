@@ -31,6 +31,18 @@ try {
 
   // ---- 选区编辑：doubles02 ----
   await t.goto(`${B}/?video=doubles02&view=segments`, 3500);
+  // ---- 叠加层必须一直贴着视频：布局变化（面板加宽、切视图）后再比一次位置 ----
+  const aligned = () => t.js(`(() => { const a = document.getElementById('overlay').getBoundingClientRect(), b = document.getElementById('video').getBoundingClientRect();
+    return Math.max(Math.abs(a.left - b.left), Math.abs(a.top - b.top), Math.abs(a.width - b.width), Math.abs(a.height - b.height)); })()`);
+  await t.js(`document.getElementById('video').pause()`);
+  const offs = [];
+  for (const step of [`document.getElementById('panelWide').click()`, `document.getElementById('panelWide').click()`,
+                      `[...document.querySelectorAll('#viewTabs button')].find(b => b.textContent.startsWith('信号')).click()`,
+                      `[...document.querySelectorAll('#viewTabs button')].find(b => b.textContent.startsWith('片段')).click()`]) {
+    await t.js(step); await sleep(500);
+    offs.push(await aligned());
+  }
+  t.check('布局变化后叠加层仍贴着视频', Math.max(...offs) <= 1, `各次偏差 ${offs.map(v => v.toFixed(1)).join(' / ')} 像素`);
   const before = await t.js(`fetch('/api/doubles02/roi').then(r => r.json()).then(j => j.polygon_px)`);
   await t.js(`[...document.querySelectorAll('#layerToggles button')].find(b => b.textContent === '编辑').click()`);
   await sleep(800);

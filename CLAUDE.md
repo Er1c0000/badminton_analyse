@@ -14,7 +14,7 @@
 ## 环境
 
 - Windows 10、Git Bash、Python 3.12。显卡是 AMD RX 6750 GRE，**没有 CUDA，也用不了 ROCm**。不要写依赖 `cuda` 的代码，也不要安装 CUDA 版的 torch。
-- 推理用 CPU，或者导出 ONNX 后用 `onnxruntime-directml`。需要 GPU 训练时，告诉用户去租云 GPU，不在本机尝试。
+- 推理优先用显卡：`.venv-dml`（onnxruntime-directml）里的 `detect_dml.py`、`tracknet_dml.py`，入口 `gpu.bat detect|track`。它们和 CPU 版逐帧验证过结果一致；改动前后处理后要重新做这种逐帧对比。CPU 版（`run.bat detect`、Badminton-Tracker）保留作对照。需要 GPU 训练时，告诉用户去租云 GPU，不在本机尝试。
 - 每个子项目用自己的 venv。安装新包前先说明要装什么、装到哪个 venv。
 - 长时间任务（整段视频推理）放到后台跑，先用 5 秒短片验证流程再跑全片。
 - **长任务必须让用户看得到进度**，超过约 30 秒的都算长任务：

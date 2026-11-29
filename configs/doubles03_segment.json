@@ -1,29 +1,45 @@
 {
   "params": {
-    "on_threshold": 10.0,
-    "off_threshold": 5.0,
+    "on_threshold": 5.0,
+    "off_threshold": 2.0,
     "smooth_s": 1.0,
-    "merge_gap_s": 3.0,
+    "merge_gap_s": 1.0,
     "min_duration_s": 2.0,
     "min_hits": 0,
     "hit_strength": 8.0,
-    "pad_start_s": 1.5,
+    "pad_start_s": 1.0,
     "pad_end_s": 0.5,
     "max_speed": 6.0,
     "lag_s": 0.5,
     "dedupe_iou": 0.5,
-    "shuttle_speed_px": 10.0,
-    "shuttle_window_s": 1.5,
-    "motion_weight": 1.0,
-    "shuttle_max_step_px": 60.0,
-    "shuttle_min_run": 4
+    "shuttle_speed_px": 15.0,
+    "shuttle_window_s": 1.0,
+    "motion_weight": 2.0,
+    "shuttle_max_step_px": 40.0,
+    "shuttle_min_run": 1
   },
   "tuned_on": {
-    "video": "doubles01",
+    "video": "doubles03",
     "window_s": [
       0,
-      300
-    ]
+      304.39
+    ],
+    "excluded": [
+      [
+        11.9,
+        12.23
+      ]
+    ],
+    "truth_rallies": 24,
+    "roi": "场地标定自动生成（两侧 0.8m、近端 0.3m、远端 1.5m）"
   },
-  "note": "初稿参数（没有标注，凭信号形态挑的）：在 doubles01 参数基础上，加球轨迹连续性过滤（相邻帧步长≤60px、连续≥4 步），平均步长≥10px 才算飞行，开始 / 结束阈值 10 / 5。原因：这个机位下 TrackNet 检出率 88–91%，会在多个球之间来回跳，不加连续性过滤时球信号整段都很高。等用户标注 doubles03 前 5 分钟后再按这个机位调参。"
+  "note": "doubles03 前 5:04，用场地标定自动生成的选区，两步网格搜索：修正 25 次（全部手动 72 次）。",
+  "cost": {
+    "ops": 25,
+    "missed": 1,
+    "splits": 2,
+    "deletes": 8,
+    "bounds": 12,
+    "manual_ops": 72
+  }
 }

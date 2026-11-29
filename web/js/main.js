@@ -6,8 +6,9 @@ import { player } from './player.js';
 import { renderToggles, onVideoChanged } from './overlay.js';
 import segmentsView from './views/segments.js';
 import placeholderViews from './views/placeholders.js';
+import calibrateView from './views/calibrate.js';
 
-const VIEWS = [segmentsView, ...placeholderViews];
+const VIEWS = [segmentsView, calibrateView, ...placeholderViews];
 const params = new URLSearchParams(location.search);
 
 // ---------- 视图切换 ----------
@@ -26,6 +27,8 @@ function renderTabs() {
 }
 function showView(id) {
   const v = VIEWS.find(x => x.id === id) || VIEWS[0];
+  const prev = VIEWS.find(x => x.id === state.view);
+  if (prev && prev !== v && prev.leave) prev.leave();   // 比如离开“标定”时关掉在画面上点选的模式
   state.view = v.id;
   document.getElementById('panelTitle').textContent = v.title;
   const body = document.getElementById('panelBody');

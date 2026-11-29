@@ -35,6 +35,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--no-audio", action="store_true", help="不用音频击球声")
     p.add_argument("--set", nargs="*", default=[], metavar="参数=值", help="覆盖 SegmentParams，如 on_threshold=1.5")
 
+    p = sub.add_parser("camera", help="检测摄像机有没有被碰动，分出机位稳定段（outputs/<编号>/camera.json）")
+    p.add_argument("video_id")
+
     p = sub.add_parser("launch", help="托管启动工作台（启动工作台.bat 调用它），页面上可一键重启后端")
     p.add_argument("video_id", nargs="?")
     p.add_argument("--port", type=int, default=8000)
@@ -97,6 +100,10 @@ def main(argv: list[str] | None = None) -> None:
         kept = sum(s["end_s"] - s["start_s"] for s in segs)
         print(f"[segment] 切出 {len(segs)} 分，保留 {kept / 60:.1f} 分钟 / 原片 {duration / 60:.1f} 分钟"
               f"（{kept / duration * 100:.0f}%）-> {path}", flush=True)
+
+    elif args.cmd == "camera":
+        from .camera import detect
+        detect(args.video_id)
 
     elif args.cmd == "launch":
         from .launcher import launch

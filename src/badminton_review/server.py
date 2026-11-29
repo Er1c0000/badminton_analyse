@@ -11,6 +11,8 @@ POST /api/<编号>/segments            保存人工修正到 labels/<编号>_seg
 GET  /api/<编号>/roi                 主场选区
 POST /api/<编号>/roi                 保存手动调整后的主场选区到 configs/<编号>_roi.json（configs 在 git 里，可回退）
 GET  /api/<编号>/data/<名字>          outputs/<编号>/web/<名字>.json（build-web 生成）
+GET  /api/<编号>/court               场地模型、已保存的标定（投影出的场地线、自动选区）、机位段
+POST /api/<编号>/court               {from_s, points, dry_run}：拟合并保存场地标定到 configs/<编号>_court.json
 """
 from __future__ import annotations
 
@@ -181,7 +183,12 @@ class Handler(BaseHTTPRequestHandler):
             path = CONFIGS_DIR / f"{m.group(1)}_roi.json"
             if not path.exists():
                 return self._error(404, f"还没有主场选区 configs/{path.name}")
-            return self._json(json.loads(path.read_text(encoding="utf-8")))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            cam = OUTPUTS_DIR / m.group(1) / "camera.json"
+            data["camera"] = json.loads(cam.read_text(encoding="utf-8")) if cam.exists() else None
+            return self._json(data)
+        if m := re.fullmatch(rf"/api/{ID_RE}/court", p):
+            return self._json(self._court_payload(m.group(1)))
         if m := re.fullmatch(rf"/api/{ID_RE}/data/([A-Za-z0-9_]+)", p):
             path = OUTPUTS_DIR / m.group(1) / "web" / f"{m.group(2)}.json"
             if not path.exists():
@@ -201,6 +208,9 @@ class Handler(BaseHTTPRequestHandler):
         if m := re.fullmatch(rf"/api/{ID_RE}/roi", p):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
             return self._save_roi(m.group(1), data)
+        if m := re.fullmatch(rf"/api/{ID_RE}/court", p):
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
+            return self._save_court(m.group(1), data)
         if m := re.fullmatch(rf"/api/{ID_RE}/segments", p):
             vid = m.group(1)
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
@@ -227,6 +237,45 @@ class Handler(BaseHTTPRequestHandler):
         except FileNotFoundError as exc:
             return self._error(404, str(exc))
 
+    def _court_payload(self, vid: str) -> dict:
+        """场地模型（可点的交点）+ 已保存的标定（每个机位段一份，附投影出来的场地线和自动选区）+ 机位段信息。"""
+        import numpy as np
+        from .court import court_roi, keypoints, load_court, project_lines
+        cal = load_court(vid) or {"segments": []}
+        segs = []
+        for s in cal.get("segments", []):
+            H = np.array(s["H"])
+            segs.append({**s, "lines": project_lines(H), "roi": court_roi(H)})
+        cam = OUTPUTS_DIR / vid / "camera.json"
+        return {"keypoints": keypoints(), "segments": segs,
+                "camera": json.loads(cam.read_text(encoding="utf-8")) if cam.exists() else None}
+
+    def _save_court(self, vid: str, data: dict) -> None:
+        """data = {from_s, points: {交点 id: [x, y]}, dry_run}。拟合单应、算每点误差；dry_run 时只算不存。"""
+        import numpy as np
+        from .court import court_path, court_roi, fit_homography, keypoints, load_court, project_lines
+        kp = keypoints()
+        pts = {k: v for k, v in (data.get("points") or {}).items() if k in kp}
+        if len(pts) < 4:
+            return self._error(400, f"至少点 4 个交点，现在只有 {len(pts)} 个")
+        ids = list(pts)
+        try:
+            H, err = fit_homography(np.array([pts[k] for k in ids], float), np.array([kp[k]["m"] for k in ids], float))
+        except ValueError as exc:
+            return self._error(400, str(exc))
+        seg = {"from_s": float(data.get("from_s") or 0.0), "points": pts, "H": H.round(8).tolist(),
+               "error_px": {k: round(float(e), 2) for k, e in zip(ids, err)}, "edited": data.get("edited")}
+        result = {**seg, "lines": project_lines(H), "roi": court_roi(H),
+                  "max_error_px": round(float(err.max()), 2), "mean_error_px": round(float(err.mean()), 2)}
+        if data.get("dry_run"):
+            return self._json(result)
+        cal = load_court(vid) or {"video_id": vid, "segments": []}
+        cal["segments"] = sorted([s for s in cal["segments"] if abs(s["from_s"] - seg["from_s"]) > 0.01] + [seg],
+                                 key=lambda s: s["from_s"])
+        path = court_path(vid)
+        path.write_text(json.dumps(cal, ensure_ascii=False, indent=2), encoding="utf-8")
+        return self._json({**result, "saved": path.relative_to(ROOT).as_posix()})
+
     def _save_roi(self, vid: str, data: dict) -> None:
         path = CONFIGS_DIR / f"{vid}_roi.json"
         old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"video_id": vid}
@@ -237,11 +286,17 @@ class Handler(BaseHTTPRequestHandler):
         w, h = data.get("image_size") or old.get("image_size") or [None, None]
         if w and h:
             poly = [[round(min(max(x, 0), w), 1), round(min(max(y, 0), h), 1)] for x, y in poly]
-        old.update({"polygon_px": poly, "edited": data.get("edited"), "edited_by": "manual (workbench)"})
+        from_s = float(data.get("from_s") or 0.0)
+        if from_s > 0:   # 后面某个机位段的选区（摄像机被碰动过）
+            rois = [r for r in old.get("camera_rois", []) if abs(r["from_s"] - from_s) > 0.01]
+            rois.append({"from_s": from_s, "polygon_px": poly, "source": "manual (workbench)", "edited": data.get("edited")})
+            old["camera_rois"] = sorted(rois, key=lambda r: r["from_s"])
+        else:
+            old.update({"polygon_px": poly, "edited": data.get("edited"), "edited_by": "manual (workbench)"})
         if w and h:
             old["image_size"] = [w, h]
         path.write_text(json.dumps(old, ensure_ascii=False, indent=2), encoding="utf-8")
-        return self._json({"saved": path.relative_to(ROOT).as_posix(), "polygon_px": poly})
+        return self._json({"saved": path.relative_to(ROOT).as_posix(), "polygon_px": poly, "from_s": from_s})
 
 
 class _ExclusiveServer(ThreadingHTTPServer):

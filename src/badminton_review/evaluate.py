@@ -54,7 +54,7 @@ def _mask(ranges, win):
 def correction_cost(truth, pred, win, tol_s: float = 1.5, min_ov: float = 0.5) -> dict:
     """估算把自动结果改成人工结果要做几次操作（按“自动 + 人工修正”的用法衡量）：
     - 漏掉一分：N 新建 + [ ] 调起止 = 3 次
-    - 一段里连了 k 分：k-1 次 X 拆分
+    - 一段里连了 k 分：k-1 次 X 拆分；两分之间的空闲超过 tol_s 时，拆开后还要再调一个边界，各加 1 次
     - 一分被切成 k 段：k-1 次 M 合并
     - 多余的段（和任何一分重叠都不到 1 秒）：1 次 Del
     - 起点或终点偏差超过 tol_s：各 1 次 [ 或 ]
@@ -74,9 +74,11 @@ def correction_cost(truth, pred, win, tol_s: float = 1.5, min_ov: float = 0.5) -
         shared_end = any(ov(o, last) >= min_ov for o in truth if o is not tr and o[0] >= tr[1] - 0.01)
         bounds += (not shared_start and abs(first[0] - tr[0]) > tol_s) + (not shared_end and abs(last[1] - tr[1]) > tol_s)
     for p in pred:
-        k = sum(1 for tr in truth if ov(tr, p) >= min_ov)
-        if k > 1:
-            splits += k - 1
+        inside = sorted(tr for tr in truth if ov(tr, p) >= min_ov)
+        if len(inside) > 1:
+            splits += len(inside) - 1
+            # 拆开后，两分之间的空闲时间还在其中一段里，还得再调一个边界（间隔大于 tol_s 才算）
+            bounds += sum(1 for a, b in zip(inside, inside[1:]) if b[0] - a[1] > tol_s)
         if all(ov(tr, p) < 1.0 for tr in truth):
             deletes += 1
     ops = missed * 3 + splits + merges + deletes + bounds

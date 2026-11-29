@@ -42,4 +42,11 @@ python -m venv .venv
 .\run.bat export  doubles01 [--clips]             # 导出合集视频和字幕
 ```
 
+**用显卡跑（AMD / DirectML，快 6–20 倍，结果和 CPU 版逐帧一致）**：先按 `requirements-dml.txt` 建好 `.venv-dml`，再用 `tools/export_tracknet.py`、`tools/export_yolo.py` 导出模型。
+
+```powershell
+.\gpu.bat detect doubles05          # 人体检测（约 70 帧/秒）
+.\gpu.bat track  doubles05          # 球追踪（约 290 帧/秒）
+```
+
 主场选区在 `configs/<编号>_roi.json`。结果写到 `outputs/<编号>/`，人工修正写到 `labels/`。这两个目录和视频都不进仓库。

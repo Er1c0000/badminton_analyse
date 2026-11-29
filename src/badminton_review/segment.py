@@ -74,8 +74,58 @@ def load_roi(video_id: str) -> np.ndarray:
     return np.array(_roi_config(video_id)["polygon_px"], dtype=float)
 
 
+def roi_timeline(video_id: str) -> tuple[list[tuple[float, np.ndarray]], list[list[float]]]:
+    """按机位稳定段返回选区：[(起始秒, 多边形), ...]（按时间排序）和“摄像机在动”的时间段。
+
+    configs/<编号>_roi.json：polygon_px 是第一个机位段（从 0 秒起）的选区；camera_rois 里
+    每项 {from_s, polygon_px} 是之后某个机位段的选区。机位段由 outputs/<编号>/camera.json 给出。"""
+    from .court import court_roi, load_court
+    cal = load_court(video_id)
+    if cal and cal.get("segments"):
+        # 有场地标定：选区由场地模型外扩一圈自动生成（比手画准，摄像机动过也只需重新标定那一段）
+        timeline = [(float(s["from_s"]), np.array(court_roi(np.array(s["H"])), float))
+                    for s in sorted(cal["segments"], key=lambda s: s["from_s"])]
+        timeline[0] = (0.0, timeline[0][1])
+    else:
+        cfg = _roi_config(video_id)
+        timeline = [(0.0, np.array(cfg["polygon_px"], float))]
+        for item in sorted(cfg.get("camera_rois", []), key=lambda r: r["from_s"]):
+            timeline.append((float(item["from_s"]), np.array(item["polygon_px"], float)))
+    cam = output_dir(video_id) / "camera.json"
+    unstable = json.loads(cam.read_text(encoding="utf-8")).get("unstable", []) if cam.exists() else []
+    return timeline, unstable
+
+
+def roi_at(timeline, unstable, t: float):
+    """t 时刻用的选区；摄像机在动的时间段返回 None（这段时间的人都不算在主场内）。"""
+    if any(a <= t < b for a, b in unstable):
+        return None
+    poly = timeline[0][1]
+    for start, p in timeline:
+        if t >= start:
+            poly = p
+    return poly
+
+
 def shuttle_path(video_id: str) -> Path:
     return output_dir(video_id) / "shuttle.csv"
+
+
+_SHUTTLE_CACHE: dict[tuple, tuple] = {}
+
+
+def _load_shuttle(path: Path):
+    """读球轨迹 CSV（按文件修改时间缓存，调参时同一个文件只读一次）。"""
+    key = (str(path), path.stat().st_mtime)
+    if key not in _SHUTTLE_CACHE:
+        with path.open(encoding="utf-8-sig") as fh:
+            rows = list(csv.DictReader(fh))
+        num = lambda r, k: float(r[k]) if r.get(k) not in (None, "", "nan") else np.nan
+        t = np.array([float(r["timestamp_s"]) for r in rows])
+        det = np.array([r["source"] == "detected" for r in rows])    # 只用模型原始检出，不用插值补点
+        x = np.array([num(r, "raw_x") for r in rows]); y = np.array([num(r, "raw_y") for r in rows])
+        _SHUTTLE_CACHE[key] = (t, det, x, y)
+    return _SHUTTLE_CACHE[key]
 
 
 def shuttle_activity(video_id: str, params: SegmentParams, grid_t: np.ndarray) -> np.ndarray | None:
@@ -83,12 +133,7 @@ def shuttle_activity(video_id: str, params: SegmentParams, grid_t: np.ndarray) -
     path = shuttle_path(video_id)
     if not path.exists():
         return None
-    with path.open(encoding="utf-8-sig") as fh:
-        rows = list(csv.DictReader(fh))
-    num = lambda r, k: float(r[k]) if r.get(k) not in (None, "", "nan") else np.nan
-    t = np.array([float(r["timestamp_s"]) for r in rows])
-    det = np.array([r["source"] == "detected" for r in rows])        # 只用模型原始检出，不用插值补点
-    x = np.array([num(r, "raw_x") for r in rows]); y = np.array([num(r, "raw_y") for r in rows])
+    t, det, x, y = _load_shuttle(path)
     step = np.hypot(np.diff(x), np.diff(y))
     fast = np.zeros(len(t), bool)
     if params.shuttle_min_run <= 1 and params.shuttle_max_step_px >= 1e8:
@@ -140,7 +185,8 @@ def load_people_in_court(video_id: str, params: SegmentParams) -> dict[float, np
     out = output_dir(video_id)
     main = _load_persons(out / "persons.csv")
     far = _load_persons(out / "persons_far.csv")
-    roi = MplPath(load_roi(video_id))
+    timeline, unstable = roi_timeline(video_id)
+    paths = {id(p): MplPath(p) for _, p in timeline}
     img_h = (_roi_config(video_id).get("image_size") or [None, None])[1]
     groups: dict[float, list[np.ndarray]] = {}
     for arr in (main, far):
@@ -158,8 +204,11 @@ def load_people_in_court(video_id: str, params: SegmentParams) -> dict[float, np
         det = det[keep]
         if img_h:   # 人框底边贴着画面下沿：脚在画面外（多半是从镜头前走过的人），算出来的脚点是假的
             det = det[det[:, 4] < img_h - params.bottom_cut_px]
-        inside = roi.contains_points(det[:, 6:8]) if len(det) else np.zeros(0, bool)
-        det = det[inside]
+        poly = roi_at(timeline, unstable, t)
+        if poly is None or not len(det):     # 摄像机在动：这段时间不算任何人
+            det = det[:0]
+        else:
+            det = det[paths[id(poly)].contains_points(det[:, 6:8])]
         result[t] = np.c_[det[:, 6], det[:, 7], det[:, 4] - det[:, 2], det[:, 5]]
     return dict(sorted(result.items()))
 
