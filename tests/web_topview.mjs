@@ -1,0 +1,62 @@
+// 验收：站位视图（俯视回放 + 热度图），只读，用 doubles03（有检测和场地标定）。
+import { launch, sleep } from './cdp.mjs';
+
+const port = process.argv[2] || '8766';
+const t = await launch();
+const count = test => t.js(`(() => { const c = document.getElementById('tvCanvas'); if (!c) return -1; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (${test}) n++; return n; })()`);
+const NEAR = 'Math.abs(d[i]-0x39) < 12 && Math.abs(d[i+1]-0x87) < 12 && Math.abs(d[i+2]-0xe5) < 12';
+const FAR = 'Math.abs(d[i]-0xd9) < 12 && Math.abs(d[i+1]-0x59) < 12 && Math.abs(d[i+2]-0x26) < 12';
+const HEAT = 'd[i+2] > 100 && d[i+2] > d[i] + 40';      // 蓝色色阶的格子（含近端点）
+try {
+  const t0 = Date.now();
+  const D = await (await fetch(`http://localhost:${port}/api/doubles03/frames/court`)).json();
+  const pts = D.p.flat();
+  const inRange = pts.filter(([x, y]) => x > -1 && x < 7.2 && y > -0.5 && y < 15.2).length;
+  t.check('接口返回球场坐标的站位', D.t?.length > 10000 && inRange === pts.length,
+    `${D.t?.length} 个采样时刻，${pts.length} 个脚点，${inRange} 个在场地外扩范围内，耗时 ${Date.now() - t0} 毫秒`);
+
+  await t.goto(`http://localhost:${port}/?video=doubles03&view=heatmap`, 2500);
+  for (let i = 0; i < 40 && !(await t.js(`!!document.getElementById('tvCanvas')`)); i++) await sleep(500);
+  // 跳到第 20 分的中间（回合内，近端一般有两个人）
+  const seg = await t.js(`(async () => { const r = await fetch('/api/doubles03/segments').then(r => r.json()); const s = r.segments.filter(s => !s.deleted)[19]; return [s.start_s, s.end_s]; })()`);
+  const mid = (seg[0] + seg[1]) / 2;
+  await t.js(`(() => { const v = document.getElementById('video'); v.pause(); v.currentTime = ${mid}; })()`); await sleep(1200);
+  const heat = await count(HEAT), near = await count(NEAR), far = await count(FAR);
+  t.check('热度图画出来了', heat > 3000, `蓝色格子像素 ${heat}`);
+  t.check('当前时刻的近端、远端点画出来了', near > 50 && far > 50, `近端色像素 ${near}，远端色像素 ${far}`);
+  const now = await t.js(`document.getElementById('tvNow').textContent`);
+  t.check('显示此刻近端、远端人数', /近端 \d 人 · 远端 \d 人/.test(now), now);
+  const statsAll = await t.js(`document.getElementById('tvStats').textContent`);
+  t.check('站位统计有分母', /\d+\/\d+/.test(statsAll) && statsAll.includes('前 / 中 / 后场'), statsAll.replace(/\s+/g, ' ').slice(0, 120));
+  await t.shot('topview');
+
+  // 筛选“当前这一分”：样本数应该远少于“仅回合内”
+  const samples = () => t.js(`+document.getElementById('tvStats').textContent.match(/(\\d+) 个采样时刻/)[1]`);
+  const nRally = await samples();
+  await t.js(`(() => { const s = document.getElementById('tvFilter'); s.value = 'cur'; s.dispatchEvent(new Event('change')); })()`); await sleep(400);
+  const nCur = await samples();
+  t.check('筛选“当前这一分”只统计这一分', nCur > 0 && nCur < nRally / 10, `仅回合内 ${nRally} 个，当前这一分 ${nCur} 个（这一分 ${(seg[1] - seg[0]).toFixed(1)} 秒）`);
+  await t.shot('topview_cur');
+
+  // 关掉热度图：蓝色格子消失，只剩点
+  await t.js(`document.getElementById('tvHeat').click()`); await sleep(400);
+  const heatOff = await count(HEAT);
+  t.check('关掉热度图后只剩点', heatOff < heat / 5, `蓝色像素 ${heat} → ${heatOff}`);
+  await t.js(`document.getElementById('tvHeat').click()`); await sleep(300);
+
+  // 悬停提示
+  await t.js(`(() => { const c = document.getElementById('tvCanvas'); const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + r.width / 2, clientY: r.top + r.height * 0.8, bubbles: true })); })()`);
+  await sleep(200);
+  const tip = await t.js(`document.getElementById('tvTip').textContent`);
+  t.check('悬停显示格子位置和停留时间', /米.*秒/.test(tip), tip);
+
+  // 播放时同步：播 2 秒，点的位置跟着变
+  const before = await t.js(`document.getElementById('tvNow').textContent`);
+  await t.js(`document.querySelector('[data-mode=all]').click(); document.getElementById('video').play()`); await sleep(2000);
+  await t.js(`document.getElementById('video').pause()`); await sleep(300);
+  const after = await t.js(`document.getElementById('tvNow').textContent`);
+  t.check('播放时站位跟着视频时间更新', before.slice(0, 7) !== after.slice(0, 7), `${before} → ${after}`);
+} catch (err) {
+  t.check('脚本异常', false, err.message);
+}
+process.exit(t.finish() ? 1 : 0);

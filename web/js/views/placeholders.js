@@ -22,12 +22,6 @@ const webData = name => v => v.has.web_data.includes(name);
 
 export default [
   placeholder({
-    id: 'heatmap', label: '热度图', step: 'W3',
-    what: '主场内脚点分布，可按“全部 / 仅回合内 / 仅空闲 / 指定回合”筛选。先在画面坐标上做；场地标定（P1）完成后加俯视球场版。',
-    needs: [['人体检测', v => v.has.persons, '.\\run.bat detect {id}'],
-            ['网页数据包', webData('heatmap_all'), '.\\run.bat build-web {id}']],
-  }),
-  placeholder({
     id: 'shuttle', label: '球轨迹', step: 'W5',
     what: '当前这一分的球飞行路线叠在画面上，区分模型检出、插值补点和缺失的帧；显示出点率。',
     needs: [['球追踪（TrackNet）', webData('shuttle'), '待 W5 封装 TrackNet 后生成']],

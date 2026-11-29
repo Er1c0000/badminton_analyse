@@ -14,6 +14,7 @@ GET  /api/<编号>/data/<名字>          outputs/<编号>/web/<名字>.json（b
 GET  /api/<编号>/court               场地模型、已保存的标定（投影出的场地线、自动选区）、机位段
 GET  /api/<编号>/frames/persons      叠加层用：各采样时刻的人框和脚点
 GET  /api/<编号>/frames/shuttle      叠加层用：每帧的球位置（检出 / 插值 / 缺失）
+GET  /api/<编号>/frames/court        俯视站位用：各采样时刻主场内的人脚点（球场坐标，米）
 POST /api/<编号>/court               {from_s, points, dry_run}：拟合并保存场地标定到 configs/<编号>_court.json
 """
 from __future__ import annotations
@@ -104,14 +105,21 @@ def _frame_data(vid: str, kind: str) -> dict:
     shuttle：{fps, x: [...], y: [...], s: "dim..."}（每帧一个：d=模型检出 i=插值补点 m=缺失）"""
     import csv
     out = OUTPUTS_DIR / vid
-    files = [out / "persons.csv", out / "persons_far.csv"] if kind == "persons" else [out / "shuttle.csv"]
+    files = {"persons": [out / "persons.csv", out / "persons_far.csv"], "shuttle": [out / "shuttle.csv"],
+             "court": [out / "persons.csv"]}[kind]
     files = [f for f in files if f.exists()]
     if not files:
         raise FileNotFoundError(f"还没有 {kind} 数据，先运行 .\\run.bat process {vid}")
+    if kind == "court":   # 选区、标定、机位、切割参数变了都要重算
+        files += [f for f in (out / "persons_far.csv", out / "camera.json", CONFIGS_DIR / f"{vid}_court.json",
+                              CONFIGS_DIR / f"{vid}_roi.json", CONFIGS_DIR / f"{vid}_segment.json") if f.exists()]
     key = (vid, kind, tuple((str(f), f.stat().st_mtime) for f in files))
     if key in _FRAME_CACHE:
         return _FRAME_CACHE[key]
-    if kind == "persons":
+    if kind == "court":
+        from .positions import court_positions
+        data = court_positions(vid)
+    elif kind == "persons":
         groups: dict[float, list] = {}
         for f in files:
             far = 1 if f.name.endswith("_far.csv") else 0
@@ -235,7 +243,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(data)
         if m := re.fullmatch(rf"/api/{ID_RE}/court", p):
             return self._json(self._court_payload(m.group(1)))
-        if m := re.fullmatch(rf"/api/{ID_RE}/frames/(persons|shuttle)", p):
+        if m := re.fullmatch(rf"/api/{ID_RE}/frames/(persons|shuttle|court)", p):
             try:
                 return self._json(_frame_data(m.group(1), m.group(2)))
             except FileNotFoundError as exc:

@@ -113,12 +113,12 @@ try {
 
   // 切换视图不打断播放
   const t0 = (await snap()).t;
-  await js(`[...document.querySelectorAll('#viewTabs button')].find(b => b.textContent.startsWith('热度图')).click()`);
+  await js(`[...document.querySelectorAll('#viewTabs button')].find(b => b.textContent.startsWith('站位')).click()`);
   await sleep(800);
   s = await snap();
   check('切换视图不打断播放', !s.paused && s.t > t0, `${t0.toFixed(2)} → ${s.t.toFixed(2)}；面板：${s.title}`);
   check('URL 记住视图', s.url.includes('view=heatmap'), s.url);
-  await shot('w1_02_heatmap_placeholder');
+  await shot('w1_02_topview');
   await js(`[...document.querySelectorAll('#viewTabs button')].find(b => b.textContent.startsWith('片段')).click()`);
 
   // 主场选区图层

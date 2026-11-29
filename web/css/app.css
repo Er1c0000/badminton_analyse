@@ -80,3 +80,14 @@ kbd { background: #2b2f38; border: 1px solid var(--line); border-radius: 3px; pa
 #timeline { display: block; width: 100%; height: 36px; cursor: pointer; }
 #controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 12px; border-top: 1px solid var(--line); }
 #status { margin-left: auto; }
+
+/* 站位视图 */
+.tv-controls { display: flex; gap: 12px; align-items: center; margin-bottom: 6px; }
+.tv-legend { display: flex; gap: 14px; font-size: 12px; margin: 4px 0; }
+.tv-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+.tv-ramp { display: flex; gap: 6px; align-items: center; margin: 2px 0 6px; }
+.tv-ramp .bar { display: flex; height: 8px; flex: 0 0 120px; border-radius: 2px; overflow: hidden; }
+.tv-ramp .bar span { flex: 1; }
+.tv-wrap { position: relative; width: fit-content; margin: 0 auto; }
+.tv-wrap canvas { display: block; }
+.tv-tip { position: absolute; display: none; pointer-events: none; background: #0b0c0f; border: 1px solid var(--line); padding: 3px 6px; font-size: 12px; white-space: nowrap; border-radius: 3px; z-index: 2; }
