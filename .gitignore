@@ -20,3 +20,10 @@ Ultralytics/
 
 # 本地设置
 .claude/settings.local.json
+
+# 音频文件（下载工具附带的 mp3 等）
+videos/**/*.mp3
+videos/**/*.m4a
+videos/**/*.aac
+videos/**/*.wav
+.venv-dml/

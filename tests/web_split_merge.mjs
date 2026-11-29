@@ -1,6 +1,6 @@
 // 验收：X 拆分、M 合并；“已核对到”之后的人工修改在重新加载后仍然保留。
 // 用法：先 .\run.bat web --no-browser --port 8766，再 node tests/web_split_merge.mjs 8766
-// 只在 doubles02 上写入；测完请删除 labels/doubles02_segments.json。
+// 只在 doubles02 上写入。请用 bash tests/run_web_tests.sh 运行：它会备份用户文件、测完原样还原。
 import { launch, sleep } from './cdp.mjs';
 
 const port = process.argv[2] || '8766';

@@ -1,6 +1,6 @@
 // 验收：主场选区手动编辑、“已核对到”合并。
 // 用法：先 .\run.bat web --no-browser --port 8766，再 node tests/web_roi_review.mjs 8766
-// 只在 doubles02 上做写入测试；测完请用 git checkout configs/doubles02_roi.json 还原，并删除 labels/doubles02_segments.json。
+// 只在 doubles02 上写入。请用 bash tests/run_web_tests.sh 运行：它会备份用户文件、测完原样还原。
 import { launch, sleep } from './cdp.mjs';
 
 const port = process.argv[2] || '8766';
@@ -8,19 +8,26 @@ const B = `http://localhost:${port}`;
 const t = await launch();
 try {
   // ---- 已核对到：doubles01 只读检查 ----
+  // “已核对到”是用户在推进的，不能写死，从接口读出来再判断
   await t.goto(`${B}/?video=doubles01&view=segments`, 3500);
-  const panel = await t.js(`document.getElementById('panelBody').innerText`);
-  t.check('面板显示已核对到 05:00', panel.includes('已核对到') && panel.includes('05:00.0'), panel.match(/已核对到[^\n]*/)?.[0]);
   const merged = await t.js(`fetch('/api/doubles01/segments').then(r => r.json())`);
   const auto = await t.js(`fetch('/api/doubles01/segments?source=auto').then(r => r.json())`);
-  const after = merged.segments.filter(s => s.start_s >= 300);
-  const autoAfter = auto.segments.filter(s => s.start_s >= 300);
-  t.check('5:00 之后用最新自动结果', after.length === autoAfter.length && after.every((s, i) => s.start_s === autoAfter[i].start_s),
-    `合并 ${after.length} 条，自动 ${autoAfter.length} 条`);
-  t.check('5:00 之前保留人工结果', merged.segments.filter(s => s.start_s < 300).every(s => s.source === 'manual'),
-    `${merged.segments.filter(s => s.start_s < 300).length} 条`);
+  const R = merged.reviewed_until, dur = merged.duration_s;
+  const mmss = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+  const panel = await t.js(`document.getElementById('panelBody').innerText`);
+  t.check(`面板显示已核对到 ${mmss(R)}`, panel.includes('已核对到') && panel.includes(mmss(R)), panel.match(/已核对到[^\n]*/)?.[0]);
+  const editedAfter = merged.segments.filter(s => s.start_s >= R && s.source === 'manual');
+  const overlapsEdited = s => editedAfter.some(m => s.start_s < m.end_s && m.start_s < s.end_s);
+  const after = merged.segments.filter(s => s.start_s >= R && s.source !== 'manual');
+  const autoAfter = auto.segments.filter(s => s.start_s >= R && !overlapsEdited(s));
+  t.check('核对范围之后用最新自动结果', after.length === autoAfter.length && after.every((s, i) => s.start_s === autoAfter[i].start_s),
+    `合并 ${after.length} 条，自动 ${autoAfter.length} 条（另有人工改过的 ${editedAfter.length} 条）`);
+  const reviewed = merged.segments.filter(s => s.start_s < R);
+  t.check('核对范围之前用标注文件里的回合', reviewed.length > 0 && merged.sources.some(p => p.startsWith('labels/')),
+    `${reviewed.length} 条，来源 ${merged.sources.join(' + ')}`);
   const bar = await t.js(`(() => { const c = document.getElementById('timeline'); const d = c.getContext('2d').getImageData(0, 1, c.width, 2).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i+2] > 200 && d[i] < 120) n++; return n / (c.width * 2); })()`);
-  t.check('时间轴上方画出已核对范围（蓝线）', bar > 0.15 && bar < 0.4, `蓝线占宽度 ${(bar * 100).toFixed(0)}%（应约 300/1136=26%）`);
+  const want = R / dur;
+  t.check('时间轴上方画出已核对范围（蓝线）', Math.abs(bar - want) < 0.05, `蓝线占宽度 ${(bar * 100).toFixed(0)}%（应约 ${(want * 100).toFixed(0)}%）`);
 
   // ---- 选区编辑：doubles02 ----
   await t.goto(`${B}/?video=doubles02&view=segments`, 3500);

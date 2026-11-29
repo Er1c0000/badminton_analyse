@@ -1,6 +1,6 @@
 // W1 工作台验收：用 Chrome DevTools Protocol 驱动无界面 Chrome。
 // 用法：先 .\run.bat web --no-browser --port 8766，再 node tests/web_w1.mjs 8766 working/test
-// 注意：会在 doubles02 上测保存，测完删除 labels/doubles02_segments.json；不会保存 doubles01。
+// 会在 doubles02 上测保存。请用 bash tests/run_web_tests.sh 运行：它会备份用户文件、测完原样还原。
 import { spawn } from 'node:child_process';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -147,7 +147,7 @@ try {
   s = await snap();
   check('切换到 doubles02', s.url.includes('doubles02') && s.dur > 100 && s.rallies >= 1, `时长 ${s.dur?.toFixed(1)}，${s.rallies} 条`);
 
-  // 在 doubles02 上测保存（测完由外部脚本删除 labels/doubles02_segments.json）
+  // 在 doubles02 上测保存（run_web_tests.sh 负责备份和还原用户文件）
   await js(`document.querySelectorAll('.rally')[0].click()`); await sleep(500);
   await js(`document.getElementById('video').pause(); document.getElementById('video').currentTime = 5`); await sleep(500);
   await key('['); await sleep(200); await key('s'); await sleep(800);

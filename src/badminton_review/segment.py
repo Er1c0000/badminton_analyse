@@ -40,8 +40,11 @@ class SegmentParams:
     max_speed: float = 6.0          # 单人速度上限，超过视为匹配错误
     lag_s: float = 0.5              # 计算位移的时间间隔
     dedupe_iou: float = 0.5
+    bottom_cut_px: float = 3.0      # 人框底边离画面下沿不到这么多像素，视为脚出画、丢掉
     shuttle_speed_px: float = 8.0   # 球相邻帧位移超过它（原图像素）算“快速飞”
     shuttle_window_s: float = 1.5   # 统计球信号的滑动窗口
+    shuttle_max_step_px: float = 1e9  # 相邻帧步长上限，超过视为跳到了别的球（默认不限，即原始规则）
+    shuttle_min_run: int = 1        # 至少连续几步合理才算飞行（默认 1，即原始规则）
     motion_weight: float = 0.0      # 运动量的权重（0 = 只用球）
     # 短回合找回：短于 min_duration_s 的段，出球前像发球（满 4 人、已静止）就保留
     rescue_short: bool = True
@@ -88,7 +91,25 @@ def shuttle_activity(video_id: str, params: SegmentParams, grid_t: np.ndarray) -
     x = np.array([num(r, "raw_x") for r in rows]); y = np.array([num(r, "raw_y") for r in rows])
     step = np.hypot(np.diff(x), np.diff(y))
     fast = np.zeros(len(t), bool)
-    fast[1:] = det[1:] & det[:-1] & (np.nan_to_num(step) > params.shuttle_speed_px)
+    if params.shuttle_min_run <= 1 and params.shuttle_max_step_px >= 1e8:
+        # 原始规则（doubles01 调参时用的）：相邻帧位移大于阈值就算“快速飞”
+        fast[1:] = det[1:] & det[:-1] & (np.nan_to_num(step) > params.shuttle_speed_px)
+    else:
+        # 连续性规则：TrackNet 每帧只给一个“最像球”的点，画面里有多个球时会来回跳（一跳几百像素）。
+        # 真实飞行 = 连续若干帧步长合理（≤ max_step）且平均步长够快（≥ speed）的一段轨迹。
+        good = np.zeros(len(t), bool)
+        good[1:] = det[1:] & det[:-1] & (np.nan_to_num(step, nan=1e9) <= params.shuttle_max_step_px)
+        i = 1
+        while i < len(t):
+            if not good[i]:
+                i += 1
+                continue
+            j = i
+            while j + 1 < len(t) and good[j + 1]:
+                j += 1
+            if j - i + 1 >= params.shuttle_min_run and np.nanmean(step[i - 1:j]) >= params.shuttle_speed_px:
+                fast[i - 1:j + 1] = True
+            i = j + 1
     air = _roi_config(video_id).get("air_polygon_px")
     if air:
         fast &= MplPath(np.array(air, float)).contains_points(np.c_[np.nan_to_num(x, nan=-1), np.nan_to_num(y, nan=-1)])
@@ -120,6 +141,7 @@ def load_people_in_court(video_id: str, params: SegmentParams) -> dict[float, np
     main = _load_persons(out / "persons.csv")
     far = _load_persons(out / "persons_far.csv")
     roi = MplPath(load_roi(video_id))
+    img_h = (_roi_config(video_id).get("image_size") or [None, None])[1]
     groups: dict[float, list[np.ndarray]] = {}
     for arr in (main, far):
         for t in np.unique(arr[:, 0]):
@@ -134,6 +156,8 @@ def load_people_in_court(video_id: str, params: SegmentParams) -> dict[float, np
                 continue
             keep.append(i)
         det = det[keep]
+        if img_h:   # 人框底边贴着画面下沿：脚在画面外（多半是从镜头前走过的人），算出来的脚点是假的
+            det = det[det[:, 4] < img_h - params.bottom_cut_px]
         inside = roi.contains_points(det[:, 6:8]) if len(det) else np.zeros(0, bool)
         det = det[inside]
         result[t] = np.c_[det[:, 6], det[:, 7], det[:, 4] - det[:, 2], det[:, 5]]

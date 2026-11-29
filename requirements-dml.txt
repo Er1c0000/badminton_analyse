@@ -1,0 +1,6 @@
+# 显卡（DirectML）推理环境：python -m venv .venv-dml，然后 .venv-dml\Scripts\pip install -r requirements-dml.txt
+onnxruntime-directml
+numpy
+av
+opencv-python-headless
+pillow

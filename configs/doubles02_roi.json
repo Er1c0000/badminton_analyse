@@ -1,6 +1,36 @@
 {
   "video_id": "doubles02",
-  "image_size": [1920, 1080],
-  "polygon_px": [[0, 508], [902, 497], [1210, 562], [1882, 713], [1920, 1080], [0, 1080]],
-  "description": "由 validation/Badminton-Tracker/configs/new-doubles-roi.json（归一化坐标，为 62–67 秒片段划定）换算成像素。排除右侧邻场。其余时段未逐一核对。"
+  "image_size": [
+    1920,
+    1080
+  ],
+  "polygon_px": [
+    [
+      0,
+      734.6
+    ],
+    [
+      0,
+      679.4
+    ],
+    [
+      507.6,
+      618
+    ],
+    [
+      1918.5,
+      691.6
+    ],
+    [
+      1918.5,
+      818.9
+    ],
+    [
+      1645.5,
+      1045.9
+    ]
+  ],
+  "description": "由 validation/Badminton-Tracker/configs/new-doubles-roi.json（归一化坐标，为 62–67 秒片段划定）换算成像素。排除右侧邻场。其余时段未逐一核对。",
+  "edited": "2026-11-29T14:07:08.863Z",
+  "edited_by": "manual (workbench)"
 }
