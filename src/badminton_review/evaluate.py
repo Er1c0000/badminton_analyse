@@ -18,10 +18,19 @@ STEP = 0.1
 
 
 def load_truth(video_id: str, win: tuple[float, float], exclude: list[tuple[float, float]] = ()) -> list[tuple[float, float]]:
+    """标准答案：标注文件里“已核对到”之前的全部未删除回合（人工改过的和确认无误保留原样的都算）。
+    旧格式文件没有 reviewed_until 时，只算人工改过的（source=manual）。"""
     data = json.loads((LABELS_DIR / f"{video_id}_segments.json").read_text(encoding="utf-8"))
+    until = data.get("reviewed_until")
+    if until is not None and win[1] > until + 1e-6:
+        raise ValueError(f"时间窗 {win[0]:.0f}–{win[1]:.0f} 秒超出了已核对范围（到 {until:.0f} 秒），超出部分没有标准答案")
     out = []
     for s in data["segments"]:
-        if s.get("deleted") or s.get("source") != "manual":
+        if s.get("deleted"):
+            continue
+        if until is None and s.get("source") != "manual":
+            continue
+        if until is not None and s["start_s"] >= until:
             continue
         a, b = s["start_s"], s["end_s"]
         if b <= win[0] or a >= win[1]:
@@ -40,6 +49,39 @@ def _mask(ranges, win):
         if j > i:
             m[i:j] = True
     return m
+
+
+def correction_cost(truth, pred, win, tol_s: float = 1.5, min_ov: float = 0.5) -> dict:
+    """估算把自动结果改成人工结果要做几次操作（按“自动 + 人工修正”的用法衡量）：
+    - 漏掉一分：N 新建 + [ ] 调起止 = 3 次
+    - 一段里连了 k 分：k-1 次 X 拆分
+    - 一分被切成 k 段：k-1 次 M 合并
+    - 多余的段（和任何一分重叠都不到 1 秒）：1 次 Del
+    - 起点或终点偏差超过 tol_s：各 1 次 [ 或 ]
+    """
+    pred = [(a, b) for a, b in pred if b > win[0] and a < win[1]]
+    ov = lambda a, b: max(0.0, min(a[1], b[1]) - max(a[0], b[0]))
+    missed = splits = merges = deletes = bounds = 0
+    for tr in truth:
+        hits = [p for p in pred if ov(tr, p) >= min_ov]
+        if sum(ov(tr, p) for p in hits) < 0.5 * (tr[1] - tr[0]):
+            missed += 1
+            continue
+        merges += len(hits) - 1
+        first, last = min(hits), max(hits, key=lambda p: p[1])
+        # 和别的分连在一起时，拆分点由 X 决定，这一侧的边界不另算
+        shared_start = any(ov(o, first) >= min_ov for o in truth if o is not tr and o[1] <= tr[0] + 0.01)
+        shared_end = any(ov(o, last) >= min_ov for o in truth if o is not tr and o[0] >= tr[1] - 0.01)
+        bounds += (not shared_start and abs(first[0] - tr[0]) > tol_s) + (not shared_end and abs(last[1] - tr[1]) > tol_s)
+    for p in pred:
+        k = sum(1 for tr in truth if ov(tr, p) >= min_ov)
+        if k > 1:
+            splits += k - 1
+        if all(ov(tr, p) < 1.0 for tr in truth):
+            deletes += 1
+    ops = missed * 3 + splits + merges + deletes + bounds
+    return {"ops": ops, "missed": missed, "splits": splits, "merges": merges, "deletes": deletes, "bounds": bounds,
+            "ops_per_rally": round(ops / max(1, len(truth)), 2)}
 
 
 def evaluate(truth, pred, win) -> dict:

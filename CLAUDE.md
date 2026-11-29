@@ -6,7 +6,10 @@
 
 - 优先级：双打的**球路和跑位**排第一，动作分析排第二，球速暂缓。
 - 首版的默认流程是“模型给候选，人工确认或修正”，不追求全自动。
-- 自用，不考虑许可证和产品化。
+- 自用，不考虑许可证和产品化。回家在电脑上复盘，不做手机端。
+- **机位只能是斜后方**（和 doubles01、doubles02 一样，从场地一角的后方斜着拍）。正后方和正侧面都没有空间，不要再建议这两种机位。所有算法都按斜后方视角设计：不能假设四个角都在画面里，远端半场小、远端两人容易被挡，指标分近端、远端报告。
+- **分析重点是近端两人**（用户这一队）的跑位和球路；远端两人只作对手位置参考，不要求分人，精度要求放低。
+- 开发按 `docs/roadmap.md` 里“开发路线”一节的阶段 0–7 顺序推进。
 
 ## 环境
 
@@ -34,7 +37,8 @@ src/badminton_review/  自己的代码，入口 python -m badminton_review <子�
 web/           工作台前端（原生 JS 模块，不用构建工具），方案见 docs/frontend.md
 tests/         验收脚本，如 web_w1.mjs（无界面 Chrome 实际操作页面）
 models/        模型权重（yolo11n-pose.pt，SHA256 见 validation/Badminton-Tracker/models/pose_manifest.json）
-run.bat        Windows 下的启动脚本，PowerShell 里要写成 .\run.bat review doubles01
+启动工作台.bat  双击打开工作台（托管服务，页面上可一键重启后端）
+run.bat        命令行入口，PowerShell 里要写成 .\run.bat segment doubles01
 working/       临时文件、日志、探索图，可以随时删
 validation/    第三方基线
 ```
@@ -61,7 +65,8 @@ validation/    第三方基线
 - 报告数字时写明分母和容差，例如“113/150 帧出点”“±3 帧内召回 85%”。
 - 区分模型原始检出、插值补全和人工标注，三者不能混在一起算指标。
 - 没有实际跑过的就写“未验证”，不要根据文档推断效果。
-- 改了 `src/badminton_review/` 下的 Python 代码（尤其是 server.py）后，要提醒用户重启工作台服务：Python 服务器不会自动加载新代码，页面顶部会出现红色提示条。前端文件（`web/`）刷新页面就生效。
+- 用户用双击 `启动工作台.bat`（`launch` 命令，launcher.py 托管服务）打开工作台。改了 `src/badminton_review/` 下的 Python 代码后，页面顶部会出现“重启后端”按钮；改了 `web/` 会出现“刷新页面”按钮。告诉用户点按钮即可，不要让用户去命令行操作。
+- 测试工作台不要用 8000 端口（用户在用），用 8766、8767 等；测试 `launch` 时加 `--no-browser`，不要在用户桌面弹浏览器。
 - 前端改动要在浏览器里实际验证：用 `tests/` 下的无界面 Chrome 脚本操作页面，并查看截图。测试不能保存 `labels/doubles01_segments.json`（用户的人工标注），只在 doubles02 上测保存，测完删除测试产生的文件。
 - 每完成一个阶段，在 roadmap.md 里勾选进度，把实测结果和结论写进 plan.md 的验证记录。
 

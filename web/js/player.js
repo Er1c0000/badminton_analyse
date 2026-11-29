@@ -109,6 +109,8 @@ document.addEventListener('keydown', e => {
     case '[': report(segs.setStart(t), `起点 → ${fmt.mmss(t)}`); break;
     case ']': report(segs.setEnd(t), `终点 → ${fmt.mmss(t)}`); break;
     case 'n': case 'N': report(segs.add(t), '新建一分（默认 5 秒），用 [ ] 调整起止'); break;
+    case 'x': case 'X': report(segs.split(t), `在 ${fmt.mmss(t)} 拆成两分`); break;
+    case 'm': case 'M': report(segs.merge(), '已和下一分合并'); break;
     case 'Delete': case 'Backspace': report(segs.toggleDelete(), '已切换删除状态'); break;
     case 'r': case 'R': report(segs.setReviewed(t), `已核对到 → ${fmt.mmss(t)}（按 S 保存）`); break;
     case 's': case 'S': emit('saveRequest'); break;

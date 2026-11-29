@@ -36,6 +36,8 @@ function html() {
     <table class="keys">
       <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>把当前这一分的起点 / 终点设为当前时刻。起点放在发球举拍时（第一次击球前 1–2 秒），终点放在球落地时</td></tr>
       <tr><td><kbd>N</kbd></td><td>在当前时刻新建一分（默认 5 秒）</td></tr>
+      <tr><td><kbd>X</kbd></td><td>在当前时刻把这一分拆成两分（两分连成一段时用）</td></tr>
+      <tr><td><kbd>M</kbd></td><td>把这一分和下一分合并（一分被切成两段时用）</td></tr>
       <tr><td><kbd>Del</kbd></td><td>删除 / 恢复当前这一分</td></tr>
       <tr><td><kbd>R</kbd></td><td>把“已核对到”设为当前时刻</td></tr>
       <tr><td><kbd>S</kbd></td><td>保存到 labels/，不覆盖自动结果</td></tr>

@@ -131,7 +131,7 @@ try {
   await shot('w1_03_roi_layer');
 
   // [ ] 修改：只改不存（doubles01 是用户的标注）
-  await js(`document.getElementById('video').currentTime = ${seg3.start_s + 0.5}`); await sleep(500);
+  await js(`document.getElementById('video').pause(); document.getElementById('video').currentTime = ${seg3.start_s + 0.5}`); await sleep(500);
   await key('['); await sleep(300);
   s = await snap();
   check('[ 修改起点，标记未保存', s.side.includes('未保存') && s.status.includes('未保存'), s.side);

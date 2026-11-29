@@ -69,6 +69,29 @@ export const segs = {
     this.list.push(s); this.cur = -1; this.sort(); this.cur = this.list.indexOf(s);
     this.dirty = true; emit('segments', this); return null;
   },
+  /** 在时刻 t 把选中的一分拆成两分：前一段到 t 结束，后一段从 t 开始 */
+  split(t) {
+    const s = this.list[this.cur];
+    if (!s) return '先选中一分';
+    if (s.deleted) return '这一分已删除，先按 Del 恢复';
+    if (t <= s.start_s + 0.3 || t >= s.end_s - 0.3) return '没拆：当前时刻不在选中这一分的中间（离起止都要超过 0.3 秒）';
+    const second = { start_s: +t.toFixed(2), end_s: s.end_s, source: 'manual', hits: null };
+    s.end_s = +t.toFixed(2); s.hits = null;
+    this.list.push(second); this.cur = -1; this.sort(); this.cur = this.list.indexOf(second);
+    s.source = 'manual'; this.dirty = true; emit('segments', this); return null;
+  },
+  /** 把选中的一分和下一分（跳过已删除的）合并成一分 */
+  merge() {
+    const s = this.list[this.cur];
+    if (!s) return '先选中一分';
+    if (s.deleted) return '这一分已删除，先按 Del 恢复';
+    const next = this.list.find(x => !x.deleted && x !== s && x.start_s >= s.start_s);
+    if (!next) return '后面没有可以合并的一分';
+    s.end_s = Math.max(s.end_s, next.end_s); s.hits = null;
+    this.list.splice(this.list.indexOf(next), 1);
+    this.cur = this.list.indexOf(s);
+    this._touch(s); return null;
+  },
   toggleDelete() {
     const s = this.list[this.cur];
     if (!s) return '先选中一分';

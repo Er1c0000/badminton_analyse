@@ -35,6 +35,18 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--no-audio", action="store_true", help="不用音频击球声")
     p.add_argument("--set", nargs="*", default=[], metavar="参数=值", help="覆盖 SegmentParams，如 on_threshold=1.5")
 
+    p = sub.add_parser("launch", help="托管启动工作台（启动工作台.bat 调用它），页面上可一键重启后端")
+    p.add_argument("video_id", nargs="?")
+    p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--no-browser", action="store_true")
+
+    p = sub.add_parser("tune", help="在人工标注过的时间段上网格搜索切割参数（目标：修正操作最少）")
+    p.add_argument("video_id")
+    p.add_argument("--win", nargs=2, type=float, metavar=("开始秒", "结束秒"), required=True)
+    p.add_argument("--exclude", nargs=2, type=float, action="append", default=[], metavar=("起", "止"),
+                   help="排除某条标注（比如误操作留下的段），可重复")
+    p.add_argument("--save", action="store_true", help="把最优参数写到 configs/<编号>_segment.json，segment 会自动使用")
+
     for name, helptext in (("web", "打开工作台"), ("review", "打开工作台的片段视图（等同 web --view segments）")):
         p = sub.add_parser(name, help=helptext)
         p.add_argument("video_id", nargs="?" if name == "web" else None)
@@ -61,6 +73,14 @@ def main(argv: list[str] | None = None) -> None:
         from .export import write_srt_original
         params = SegmentParams()
         types = {f.name: f.type for f in fields(SegmentParams)}
+        from .paths import CONFIGS_DIR
+        tuned = CONFIGS_DIR / f"{args.video_id}_segment.json"
+        if tuned.exists():
+            saved = json.loads(tuned.read_text(encoding="utf-8"))["params"]
+            for k, v in saved.items():
+                if k in types:
+                    setattr(params, k, v)
+            print(f"[segment] 使用调好的参数 {tuned.name}", flush=True)
         for kv in args.set:
             k, v = kv.split("=", 1)
             if k not in types:
@@ -77,6 +97,25 @@ def main(argv: list[str] | None = None) -> None:
         kept = sum(s["end_s"] - s["start_s"] for s in segs)
         print(f"[segment] 切出 {len(segs)} 分，保留 {kept / 60:.1f} 分钟 / 原片 {duration / 60:.1f} 分钟"
               f"（{kept / duration * 100:.0f}%）-> {path}", flush=True)
+
+    elif args.cmd == "launch":
+        from .launcher import launch
+        launch(args.video_id, port=args.port, open_browser=not args.no_browser)
+
+    elif args.cmd == "tune":
+        from datetime import datetime
+        from .paths import CONFIGS_DIR
+        from .tune import run_tune
+        res = run_tune(args.video_id, tuple(args.win), [tuple(e) for e in args.exclude])
+        if args.save:
+            path = CONFIGS_DIR / f"{args.video_id}_segment.json"
+            path.write_text(json.dumps({
+                "params": res["best"], "tuned_on": {"window_s": args.win, "excluded": args.exclude,
+                                                    "truth_rallies": res["truth_rallies"]},
+                "cost": res["cost"], "tuned_at": datetime.now().isoformat(timespec="seconds"),
+                "note": "调参用的是开发集；效果要在没参与调参的留出集上检验",
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"[tune] 最优参数已写入 {path}", flush=True)
 
     elif args.cmd in ("web", "review"):
         from .server import serve

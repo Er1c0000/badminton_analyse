@@ -16,7 +16,10 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import re
+import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -35,7 +38,14 @@ def code_version() -> str:
     return str(int(max(p.stat().st_mtime for p in pkg.glob("*.py"))))
 
 
+def web_version() -> str:
+    """前端文件版本：web/ 下文件的最新修改时间。页面加载时记下它，之后变了就提示刷新。"""
+    return str(int(max((p.stat().st_mtime for p in WEB_DIR.rglob("*") if p.is_file()), default=0)))
+
+
 STARTED_VERSION = code_version()
+RESTART_EXIT_CODE = 3          # 由“启动工作台.bat”（launcher.py）托管时，用这个退出码表示“请重启我”
+SUPERVISED = os.environ.get("BR_SUPERVISED") == "1"
 
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
@@ -161,7 +171,8 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError as exc:
                 return self._error(404, str(exc))
         if p == "/api/version":
-            return self._json({"running": STARTED_VERSION, "on_disk": code_version()})
+            return self._json({"running": STARTED_VERSION, "on_disk": code_version(), "web": web_version(),
+                               "can_restart": SUPERVISED, "app": "badminton-review"})
         if p == "/api/videos":
             return self._json({"videos": [video_info(v) for v in video_ids()]})
         if m := re.fullmatch(rf"/api/{ID_RE}/segments", p):
@@ -180,6 +191,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p = urlparse(self.path).path
+        if p == "/api/restart":
+            if not SUPERVISED:
+                return self._error(409, "这个服务不是用“启动工作台.bat”启动的，没法在页面里重启。"
+                                        "请在终端按 Ctrl+C 后重新运行，或者关掉终端后双击“启动工作台.bat”")
+            self._json({"restarting": True})
+            threading.Timer(0.3, lambda: os._exit(RESTART_EXIT_CODE)).start()
+            return None
         if m := re.fullmatch(rf"/api/{ID_RE}/roi", p):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
             return self._save_roi(m.group(1), data)
@@ -226,8 +244,21 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"saved": path.relative_to(ROOT).as_posix(), "polygon_px": poly})
 
 
+class _ExclusiveServer(ThreadingHTTPServer):
+    # Windows 上 SO_REUSEADDR 会让两个进程同时绑定同一端口，旧服务没停时新服务也能“启动成功”。关掉它。
+    allow_reuse_address = False
+    daemon_threads = True
+
+
 def serve(video_id: str | None = None, view: str | None = None, port: int = 8000, open_browser: bool = True) -> None:
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    for attempt in range(20):   # 重启时旧进程可能还没完全释放端口，等一下再试
+        try:
+            server = _ExclusiveServer(("127.0.0.1", port), Handler)
+            break
+        except OSError:
+            if attempt == 19:
+                raise
+            time.sleep(0.5)
     query = "&".join(f"{k}={v}" for k, v in (("video", video_id), ("view", view)) if v)
     url = f"http://localhost:{port}/" + (f"?{query}" if query else "")
     print(f"工作台：{url}   （按 Ctrl+C 停止）", flush=True)

@@ -1,12 +1,14 @@
-"""回合（每一分）切割：主场内球员运动量 + 音频击球声。
+"""回合（每一分）切割：球轨迹为主，球员运动量为辅，音频击球声可选。
 
 做法：
-1. 合并整图检测和远端放大检测（同一个人去重），只保留脚点在主场选区内的人。
-2. 相邻采样帧之间按最近距离匹配，速度用“身高/秒”计量，远近端可比。
-3. 每个时刻取最快的 4 个人速度之和作为运动量，平滑后用双阈值切出活跃段。
-4. 音频击球声作为辅助：活跃段内要有足够的击球声才算一分。
-5. 合并间隔很短的段，丢掉太短的段，前后各留一点余量（发球准备、球落地）。
-所有阈值在 SegmentParams 里，按开发集调。
+1. 球轨迹（有 outputs/<编号>/shuttle.csv 时）：TrackNet 原始检出的球点里，只算落在“主场上空选区”
+   （configs/<编号>_roi.json 的 air_polygon_px）里、且相邻帧位移大于 shuttle_speed_px 的帧，
+   统计每秒有几帧“球在主场上空快速飞”。前 5 分钟验证：这个信号区分打球和空闲的 AUC 约 0.84。
+2. 球员运动量：合并整图检测和远端放大检测，只保留脚点在主场选区内的人；隔 lag_s 秒匹配位移，
+   按“身高/秒”计量，取最快 4 人之和。单独使用时 AUC 只有约 0.57，所以只作辅助（motion_weight）。
+3. 活动度 = 球信号 + motion_weight × 运动量，用双阈值切出活跃段。
+4. 合并间隔很短的段，丢掉太短的段，前后各留余量（发球准备、球落地）。
+所有阈值在 SegmentParams 里，按开发集调。没有球轨迹时退回只用运动量（旧行为，阈值要另外设）。
 """
 from __future__ import annotations
 
@@ -25,18 +27,28 @@ from .paths import CONFIGS_DIR, LABELS_DIR, ROOT, output_dir
 
 @dataclass
 class SegmentParams:
-    on_threshold: float = 1.0       # 运动量高于它开始一段（身高/秒，4 人之和）
-    off_threshold: float = 0.55     # 低于它结束一段
+    # 双阈值作用在“活动度”上：有球轨迹时单位是“每秒快速飞行帧数”(0–30) + 运动量加权
+    on_threshold: float = 6.0       # 活动度高于它开始一段
+    off_threshold: float = 3.0      # 低于它结束一段
     smooth_s: float = 1.0           # 运动量平滑窗口
     merge_gap_s: float = 2.0        # 两段间隔小于它就合并
-    min_duration_s: float = 3.0     # 短于它的段丢掉
-    min_hits: int = 2               # 段内至少几次击球声（音频不可用时忽略）
+    min_duration_s: float = 2.0     # 短于它的段丢掉
+    min_hits: int = 0               # 段内至少几次击球声（多场地录像里声音没用，默认不检查）
     hit_strength: float = 8.0       # 计入的击球声强度下限
     pad_start_s: float = 1.5        # 起点往前留（发球准备）
-    pad_end_s: float = 1.0          # 终点往后留（球落地）
+    pad_end_s: float = 0.5          # 终点往后留（球落地）
     max_speed: float = 6.0          # 单人速度上限，超过视为匹配错误
     lag_s: float = 0.5              # 计算位移的时间间隔
     dedupe_iou: float = 0.5
+    shuttle_speed_px: float = 8.0   # 球相邻帧位移超过它（原图像素）算“快速飞”
+    shuttle_window_s: float = 1.5   # 统计球信号的滑动窗口
+    motion_weight: float = 0.0      # 运动量的权重（0 = 只用球）
+    # 短回合找回：短于 min_duration_s 的段，出球前像发球（满 4 人、已静止）就保留
+    rescue_short: bool = True
+    rescue_min_s: float = 0.3       # 再短的就当噪声
+    serve_full_ratio: float = 0.8   # 出球前 1.5 秒里主场满 4 人的时间比例下限
+    serve_still_motion: float = 0.6 # 四人总运动量低于它算“静止”
+    serve_still_s: float = 0.5      # 出球前至少静止多久
 
 
 @dataclass
@@ -45,13 +57,45 @@ class Signals:
     motion: np.ndarray
     motion_smooth: np.ndarray
     people: np.ndarray
+    shuttle: np.ndarray | None = None      # 每秒在主场上空快速飞的帧数，对齐到 t
+    activity: np.ndarray | None = None     # 切割用的活动度
     hit_times: np.ndarray = field(default_factory=lambda: np.zeros(0))
     hit_strength: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
 
+def _roi_config(video_id: str) -> dict:
+    return json.loads((CONFIGS_DIR / f"{video_id}_roi.json").read_text(encoding="utf-8"))
+
+
 def load_roi(video_id: str) -> np.ndarray:
-    data = json.loads((CONFIGS_DIR / f"{video_id}_roi.json").read_text(encoding="utf-8"))
-    return np.array(data["polygon_px"], dtype=float)
+    return np.array(_roi_config(video_id)["polygon_px"], dtype=float)
+
+
+def shuttle_path(video_id: str) -> Path:
+    return output_dir(video_id) / "shuttle.csv"
+
+
+def shuttle_activity(video_id: str, params: SegmentParams, grid_t: np.ndarray) -> np.ndarray | None:
+    """每秒在主场上空快速飞行的帧数，插值到 grid_t。没有球轨迹文件时返回 None。"""
+    path = shuttle_path(video_id)
+    if not path.exists():
+        return None
+    with path.open(encoding="utf-8-sig") as fh:
+        rows = list(csv.DictReader(fh))
+    num = lambda r, k: float(r[k]) if r.get(k) not in (None, "", "nan") else np.nan
+    t = np.array([float(r["timestamp_s"]) for r in rows])
+    det = np.array([r["source"] == "detected" for r in rows])        # 只用模型原始检出，不用插值补点
+    x = np.array([num(r, "raw_x") for r in rows]); y = np.array([num(r, "raw_y") for r in rows])
+    step = np.hypot(np.diff(x), np.diff(y))
+    fast = np.zeros(len(t), bool)
+    fast[1:] = det[1:] & det[:-1] & (np.nan_to_num(step) > params.shuttle_speed_px)
+    air = _roi_config(video_id).get("air_polygon_px")
+    if air:
+        fast &= MplPath(np.array(air, float)).contains_points(np.c_[np.nan_to_num(x, nan=-1), np.nan_to_num(y, nan=-1)])
+    fps = 1 / np.median(np.diff(t)) if len(t) > 1 else 30.0
+    win = max(1, int(round(params.shuttle_window_s * fps)))
+    per_s = np.convolve(fast.astype(float), np.ones(win), "same") / params.shuttle_window_s
+    return np.interp(grid_t, t, per_s, left=0.0, right=0.0)
 
 
 def _load_persons(path: Path) -> np.ndarray:
@@ -119,6 +163,12 @@ def compute_signals(video_id: str, params: SegmentParams, use_audio: bool = True
     win = max(1, int(round(params.smooth_s / step)))
     smooth = uniform_filter1d(median_filter(motion, size=max(3, win // 2 * 2 + 1)), size=win)
     sig = Signals(t=ts, motion=motion, motion_smooth=smooth, people=counts)
+    sig.shuttle = shuttle_activity(video_id, params, ts)
+    if sig.shuttle is not None:
+        sig.activity = sig.shuttle + params.motion_weight * smooth
+    else:
+        print("[segment] 没有球轨迹（outputs/<编号>/shuttle.csv），只用球员运动量；阈值要按运动量另设", flush=True)
+        sig.activity = smooth
     if use_audio:
         try:
             from .audio import detect_hits
@@ -129,8 +179,24 @@ def compute_signals(video_id: str, params: SegmentParams, use_audio: bool = True
     return sig
 
 
+def serve_like(sig: Signals, t0: float, params: SegmentParams) -> bool:
+    """t0 之前像不像发球：出球前 1.5 秒里主场满 4 人的比例够高，且四人总运动量已经低于阈值持续一段时间。
+    在 doubles01 前 8 分钟上：发球前“已静止”中位数 1.0 秒，两分之间的球是 0 秒。
+    阶段 2/3 有了场地坐标和身份后，可以换成“发球人站在前发球线附近不动”这种更准的判断。"""
+    t = sig.t
+    pre = (t >= t0 - 1.8) & (t < t0 - 0.3)
+    if not pre.any() or (sig.people[pre] >= 4).mean() < params.serve_full_ratio:
+        return False
+    k = int(np.searchsorted(t, t0)) - 3
+    still = 0.0
+    while k > 0 and sig.motion_smooth[k] < params.serve_still_motion:
+        still += t[k] - t[k - 1]
+        k -= 1
+    return still >= params.serve_still_s
+
+
 def find_segments(sig: Signals, params: SegmentParams, duration: float) -> list[dict]:
-    t, x = sig.t, sig.motion_smooth
+    t, x = sig.t, (sig.activity if sig.activity is not None else sig.motion_smooth)
     raw = []
     active, start = False, 0.0
     for ti, xi in zip(t, x):
@@ -150,8 +216,13 @@ def find_segments(sig: Signals, params: SegmentParams, duration: float) -> list[
     segments = []
     strong = sig.hit_times[sig.hit_strength >= params.hit_strength] if len(sig.hit_times) else None
     for s, e in merged:
+        rescued = False
         if e - s < params.min_duration_s:
-            continue
+            # 短回合（发球下网 / 出界、只打一两拍）很常见，但两分之间把球还给发球方也是“一小段球在飞”。
+            # 区分办法：真发球前四个人已经站好、静止一会儿；还球时大家还在走动、有人在场外捡球。
+            if not (params.rescue_short and e - s >= params.rescue_min_s and serve_like(sig, s, params)):
+                continue
+            rescued = True
         n_hits = int(((strong >= s) & (strong <= e)).sum()) if strong is not None else None
         if n_hits is not None and n_hits < params.min_hits:
             continue
@@ -160,7 +231,8 @@ def find_segments(sig: Signals, params: SegmentParams, duration: float) -> list[
             "start_s": round(max(0.0, s - params.pad_start_s), 2),
             "end_s": round(min(duration, e + params.pad_end_s), 2),
             "core_start_s": round(float(s), 2), "core_end_s": round(float(e), 2),
-            "hits": n_hits, "mean_motion": round(float(x[m].mean()), 2), "source": "auto",
+            "hits": n_hits, "mean_activity": round(float(x[m].mean()), 2), "source": "auto",
+            **({"short_rally": True} if rescued else {}),
         })
     for i in range(1, len(segments)):  # 余量导致重叠时从中间分开
         prev, cur = segments[i - 1], segments[i]
@@ -189,8 +261,10 @@ def merged_segments(video_id: str) -> dict:
     """合并人工核对结果和最新的自动结果。
 
     labels/<编号>_segments.json 里的 reviewed_until（秒）表示“人工已核对到这个时刻”：
-    - 起点早于它的回合用人工结果（含已删除标记）
-    - 起点不早于它的回合用 outputs/<编号>/segments.json 的最新自动结果
+    - 起点早于它的回合：全部用标注文件里的（含已删除标记）
+    - 起点不早于它的回合：
+      · 标注文件里人工改过的（source=manual，含已删除标记）一律保留，不会被自动结果覆盖
+      · 其余位置用 outputs/<编号>/segments.json 的最新自动结果，和人工段重叠的自动段丢掉
     没有 reviewed_until 的旧文件按“整段都已核对”处理。
     返回和 segments.json 同结构的 dict，另加 reviewed_until、sources。
     """
@@ -206,7 +280,14 @@ def merged_segments(video_id: str) -> dict:
     if until is None or auto is None:
         return {**manual, "reviewed_until": until, "sources": [manual_path.relative_to(ROOT).as_posix()]}
     segs = [s for s in manual["segments"] if s["start_s"] < until]
-    segs += [{**s, "source": s.get("source", "auto")} for s in auto["segments"] if s["start_s"] >= until]
+    edited_after = [s for s in manual["segments"] if s["start_s"] >= until and s.get("source") == "manual"]
+    segs += edited_after
+
+    def overlaps(a, b):
+        return a["start_s"] < b["end_s"] and b["start_s"] < a["end_s"]
+
+    segs += [{**s, "source": s.get("source", "auto")} for s in auto["segments"]
+             if s["start_s"] >= until and not any(overlaps(s, m) for m in edited_after)]
     segs.sort(key=lambda s: s["start_s"])
     for i, s in enumerate(segs, 1):
         s["id"] = i
@@ -224,7 +305,9 @@ def save_signals_csv(video_id: str, sig: Signals) -> Path:
     path = output_dir(video_id) / "signals.csv"
     with path.open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["t", "people_in_court", "motion", "motion_smooth"])
-        for row in zip(sig.t, sig.people, sig.motion, sig.motion_smooth):
-            w.writerow([f"{row[0]:.3f}", int(row[1]), f"{row[2]:.3f}", f"{row[3]:.3f}"])
+        w.writerow(["t", "people_in_court", "motion", "motion_smooth", "shuttle", "activity"])
+        sh = sig.shuttle if sig.shuttle is not None else np.full(len(sig.t), np.nan)
+        act = sig.activity if sig.activity is not None else sig.motion_smooth
+        for row in zip(sig.t, sig.people, sig.motion, sig.motion_smooth, sh, act):
+            w.writerow([f"{row[0]:.3f}", int(row[1]), f"{row[2]:.3f}", f"{row[3]:.3f}", f"{row[4]:.2f}", f"{row[5]:.3f}"])
     return path

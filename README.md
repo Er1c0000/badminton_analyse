@@ -20,6 +20,15 @@ python -m venv .venv
 
 模型权重按 [models/README.md](models/README.md) 下载。本机开发时暂时复用 `validation/Badminton-Tracker/.venv`，`run.bat` 默认指向它。
 
+## 打开工作台
+
+**双击根目录的 `启动工作台.bat`**，浏览器会自动打开。黑色窗口要一直开着，关掉它工作台就停了。
+
+- 已经开着一个工作台时再双击，会直接打开已有的那个。
+- 后端代码更新后，页面顶部会出现“重启后端”按钮，点一下就好，页面不用刷新，没保存的修改也不会丢。
+- 页面文件更新后，会出现“刷新页面”按钮。
+- 想放到桌面：右键 `启动工作台.bat` → 发送到 → 桌面快捷方式。
+
 ## 用法
 
 视频放在 `videos/raw/`，命名规则见 [videos/README.md](videos/README.md)。视频编号是文件名的第一段，比如 `doubles01`。

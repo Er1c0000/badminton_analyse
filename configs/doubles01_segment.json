@@ -1,0 +1,42 @@
+{
+  "params": {
+    "on_threshold": 5.0,
+    "off_threshold": 2.0,
+    "smooth_s": 1.0,
+    "merge_gap_s": 3.0,
+    "min_duration_s": 2.0,
+    "min_hits": 0,
+    "hit_strength": 8.0,
+    "pad_start_s": 1.5,
+    "pad_end_s": 0.5,
+    "max_speed": 6.0,
+    "lag_s": 0.5,
+    "dedupe_iou": 0.5,
+    "shuttle_speed_px": 8.0,
+    "shuttle_window_s": 1.5,
+    "motion_weight": 1.0
+  },
+  "tuned_on": {
+    "window_s": [
+      0,
+      300
+    ],
+    "excluded": [
+      [
+        79.09,
+        80.09
+      ]
+    ],
+    "truth_rallies": 25
+  },
+  "cost": {
+    "ops": 17,
+    "missed": 2,
+    "splits": 2,
+    "merges": 0,
+    "deletes": 1,
+    "bounds": 8
+  },
+  "tuned_at": "2026-11-29",
+  "note": "网格搜索 12960 组，修正操作最少为 17 次，有多组并列；从并列组里选起点留 1.5 秒、终点留 0.5 秒的一组（符合用户规则：起点为第一拍前 1–2 秒，终点为球落地）。调参用的是开发集（前 5 分钟），要在留出集上检验。"
+}

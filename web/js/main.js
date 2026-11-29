@@ -1,6 +1,6 @@
 // 入口：加载视频列表，搭视图按钮、图层开关、回合列表，处理视频切换和保存。
 import { state, on, fmt, toast, status } from './state.js';
-import { api, checkBackend } from './api.js';
+import { api, checkBackend, restartBackend } from './api.js';
 import { segs } from './segments.js';
 import { player } from './player.js';
 import { renderToggles, onVideoChanged } from './overlay.js';
@@ -94,13 +94,46 @@ function syncUrl() {
   history.replaceState(null, '', `/?${q}`);
 }
 
-// ---------- 后端版本检查：代码更新后提示重启 ----------
-async function watchBackend() {
-  const msg = await checkBackend();
+// ---------- 版本检查：后端代码更新 → 一键重启；页面文件更新 → 一键刷新 ----------
+let pageWebVersion = null;     // 页面加载时的前端文件版本
+let restarting = false;
+function banner(html) {
   const el = document.getElementById('banner');
-  el.textContent = msg || ''; el.classList.toggle('show', !!msg);
+  el.innerHTML = html || ''; el.classList.toggle('show', !!html);
+  el.querySelector('#bnRestart')?.addEventListener('click', doRestart);
+  el.querySelector('#bnReload')?.addEventListener('click', () => {
+    if (segs.dirty && !confirm('有未保存的修改，刷新会丢失。先按 S 保存更稳妥。仍然刷新吗？')) return;
+    location.reload();
+  });
 }
-watchBackend(); setInterval(watchBackend, 15000);
+async function doRestart() {
+  restarting = true;
+  banner('正在重启后端…（页面不用刷新，未保存的修改还在）');
+  try { await restartBackend(); }
+  catch (err) { restarting = false; banner(`重启失败：${err.message}`); return; }
+  for (let i = 0; i < 60; i++) {          // 最多等 30 秒
+    await new Promise(r => setTimeout(r, 500));
+    const { state } = await checkBackend();
+    if (state === 'ok') { restarting = false; banner(''); toast('后端已重启'); watchBackend(); return; }
+  }
+  restarting = false; banner('后端 30 秒内没有恢复，请看黑色窗口里的报错');
+}
+async function watchBackend() {
+  if (restarting) return;
+  const { state, info } = await checkBackend();
+  if (info?.web && pageWebVersion == null) pageWebVersion = info.web;
+  if (state === 'unreachable') return banner('连不上后端：黑色窗口可能被关掉了。重新双击“启动工作台.bat”，本页面不用刷新');
+  if (state === 'backend_old') {
+    return banner(info?.can_restart
+      ? '后端代码已更新 <button id="bnRestart">重启后端</button>（几秒钟，页面不用刷新，未保存的修改还在）'
+      : '后端是旧版本：关掉运行它的终端，双击“启动工作台.bat”（以后就能在页面上一键重启）');
+  }
+  if (info?.web && pageWebVersion && info.web !== pageWebVersion) {
+    return banner(`页面有更新 <button id="bnReload">刷新页面</button>${segs.dirty ? '（有未保存的修改，先按 S 保存）' : ''}`);
+  }
+  banner('');
+}
+watchBackend(); setInterval(watchBackend, 10000);
 
 // ---------- 启动 ----------
 async function init() {
