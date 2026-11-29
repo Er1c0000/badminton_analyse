@@ -7,6 +7,7 @@ import { renderToggles, onVideoChanged } from './overlay.js';
 import segmentsView from './views/segments.js';
 import placeholderViews from './views/placeholders.js';
 import calibrateView from './views/calibrate.js';
+import './layers.js';   // 人框 / 脚点、球 两个叠加图层
 
 const VIEWS = [segmentsView, calibrateView, ...placeholderViews];
 const params = new URLSearchParams(location.search);

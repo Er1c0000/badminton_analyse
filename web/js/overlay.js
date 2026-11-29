@@ -98,6 +98,20 @@ video.addEventListener('loadedmetadata', () => { fit(); redraw(); });
 // ---------- 图层：主场选区（可手动编辑） ----------
 let roi = null;
 let court = null;   // 场地标定（有的话选区按场地自动生成）
+let roiVid = null;
+
+/** 确保某个视频的选区 / 场地标定数据已加载（其他图层也会用，比如脚点按是否在主场内上色） */
+export async function ensureRoiData(id, force = false) {
+  if (!force && roiVid === id) return;
+  roi = await api.roi(id).catch(() => null);
+  court = await fetch(`/api/${id}/court`).then(r => r.json()).catch(() => null);
+  roiVid = id;
+}
+/** t 时刻的主场选区（多边形顶点，原图像素）；摄像机在动或没有选区时返回 null */
+export function roiPolygonAt(t) {
+  const seg = roiSegAt(t);
+  return seg && !seg.moving ? seg.pts : null;
+}
 const edit = { on: false, pts: null, drag: -1, hover: -1 };
 const HANDLE = 7;   // 顶点手柄半径（屏幕像素）
 
@@ -129,10 +143,7 @@ const fmtS = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2
 registerLayer({
   id: 'roi', label: '主场选区',
   available: v => v.has.roi || `缺少 configs/${v.id}_roi.json`,
-  async load(id) {
-    roi = await api.roi(id);
-    court = await fetch(`/api/${id}/court`).then(r => r.json()).catch(() => null);
-  },
+  async load(id) { await ensureRoiData(id, true); },
   draw(ctx, t, s) {
     const seg = edit.on ? null : roiSegAt(t);
     if (seg?.moving) {   // 摄像机在动：不画选区，这段时间也不参与统计

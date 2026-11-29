@@ -29,6 +29,13 @@ python -m venv .venv
 - 页面文件更新后，会出现“刷新页面”按钮。
 - 想放到桌面：右键 `启动工作台.bat` → 发送到 → 桌面快捷方式。
 
+## 处理一段新视频
+
+1. 视频放进 `videos/raw/`，按 `videos/README.md` 的规则命名并登记。
+2. `.\run.bat process doubles05`：一键做完机位检测、人体检测、球追踪（有显卡环境就用显卡，24 分钟的视频约 6 分钟），中途断了重跑会接着做。
+3. 打开工作台，在“标定”视图里标定场地（每个机位一次，6 个以上的点，近端远端都要有）。
+4. `.\run.bat segment doubles05` 切割；需要的话核对前 5 分钟后 `.\run.bat tune doubles05 --win 0 300 --save` 按这段视频调参，再切一次。
+
 ## 用法
 
 视频放在 `videos/raw/`，命名规则见 [videos/README.md](videos/README.md)。视频编号是文件名的第一段，比如 `doubles01`。

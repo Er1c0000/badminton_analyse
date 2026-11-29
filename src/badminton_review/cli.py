@@ -1,6 +1,9 @@
 """命令行入口：python -m badminton_review <子命令> <视频编号>
 
-典型流程（以 doubles01 为例）：
+新视频最简单的用法：
+  process  doubles05                                  一键：机位检测 → 人体检测 → 球追踪 → 切割（有标定时）
+
+分步（以 doubles01 为例）：
   detect   doubles01                                  整图人体检测
   detect   doubles01 --crop x0,y0,x1,y1 --imgsz 1280 --tag far   远端放大检测（可选）
   segment  doubles01                                  切出每一分 -> outputs/doubles01/segments.json
@@ -34,6 +37,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("video_id")
     p.add_argument("--no-audio", action="store_true", help="不用音频击球声")
     p.add_argument("--set", nargs="*", default=[], metavar="参数=值", help="覆盖 SegmentParams，如 on_threshold=1.5")
+
+    p = sub.add_parser("process", help="一键处理新视频：机位检测 → 人体检测 → 球追踪 → 切割（能续跑）")
+    p.add_argument("video_id")
+    p.add_argument("--force", action="store_true", help="已有结果也重新做")
 
     p = sub.add_parser("camera", help="检测摄像机有没有被碰动，分出机位稳定段（outputs/<编号>/camera.json）")
     p.add_argument("video_id")
@@ -100,6 +107,10 @@ def main(argv: list[str] | None = None) -> None:
         kept = sum(s["end_s"] - s["start_s"] for s in segs)
         print(f"[segment] 切出 {len(segs)} 分，保留 {kept / 60:.1f} 分钟 / 原片 {duration / 60:.1f} 分钟"
               f"（{kept / duration * 100:.0f}%）-> {path}", flush=True)
+
+    elif args.cmd == "process":
+        from .process import process
+        process(args.video_id, force=args.force)
 
     elif args.cmd == "camera":
         from .camera import detect

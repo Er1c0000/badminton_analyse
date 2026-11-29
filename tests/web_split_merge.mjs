@@ -11,7 +11,7 @@ const segsNow = () => t.js(`fetch('/api/doubles02/segments').then(r => r.json())
 try {
   await t.goto(URL_, 3500);
   const before = await rallies();
-  t.check('初始状态', before.length >= 2, `${before.length} 分：${before.join(' | ')}`);
+  t.check('初始状态（第一段要长于 30 秒才能在 30 秒处拆）', before.length >= 1 && parseFloat(before[0].split('·')[1]) > 31, `${before.length} 分：${before.join(' | ')}`);
 
   await t.js(`document.querySelectorAll('.rally')[0].click()`); await sleep(400);
   await t.js(`const v = document.getElementById('video'); v.pause(); v.currentTime = 30`); await sleep(600);

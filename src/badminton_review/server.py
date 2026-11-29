@@ -12,6 +12,8 @@ GET  /api/<编号>/roi                 主场选区
 POST /api/<编号>/roi                 保存手动调整后的主场选区到 configs/<编号>_roi.json（configs 在 git 里，可回退）
 GET  /api/<编号>/data/<名字>          outputs/<编号>/web/<名字>.json（build-web 生成）
 GET  /api/<编号>/court               场地模型、已保存的标定（投影出的场地线、自动选区）、机位段
+GET  /api/<编号>/frames/persons      叠加层用：各采样时刻的人框和脚点
+GET  /api/<编号>/frames/shuttle      叠加层用：每帧的球位置（检出 / 插值 / 缺失）
 POST /api/<编号>/court               {from_s, points, dry_run}：拟合并保存场地标定到 configs/<编号>_court.json
 """
 from __future__ import annotations
@@ -84,11 +86,55 @@ def video_info(vid: str) -> dict:
             "segments_manual": (LABELS_DIR / f"{vid}_segments.json").exists(),
             "persons": (out / "persons.csv").exists(),
             "persons_far": (out / "persons_far.csv").exists(),
+            "shuttle": (out / "shuttle.csv").exists(),
+            "court": (CONFIGS_DIR / f"{vid}_court.json").exists(),
             "signals": (out / "signals.csv").exists(),
             "roi": (CONFIGS_DIR / f"{vid}_roi.json").exists(),
             "web_data": sorted(p.stem for p in (out / "web").glob("*.json")) if (out / "web").exists() else [],
         },
     }
+
+
+_FRAME_CACHE: dict[tuple, dict] = {}
+
+
+def _frame_data(vid: str, kind: str) -> dict:
+    """叠加层用的逐帧数据（按文件修改时间缓存）：
+    persons：{t: [采样时刻...], p: [[[x1,y1,x2,y2,conf,foot_x,foot_y,far], ...], ...]}（远端放大检测 far=1）
+    shuttle：{fps, x: [...], y: [...], s: "dim..."}（每帧一个：d=模型检出 i=插值补点 m=缺失）"""
+    import csv
+    out = OUTPUTS_DIR / vid
+    files = [out / "persons.csv", out / "persons_far.csv"] if kind == "persons" else [out / "shuttle.csv"]
+    files = [f for f in files if f.exists()]
+    if not files:
+        raise FileNotFoundError(f"还没有 {kind} 数据，先运行 .\\run.bat process {vid}")
+    key = (vid, kind, tuple((str(f), f.stat().st_mtime) for f in files))
+    if key in _FRAME_CACHE:
+        return _FRAME_CACHE[key]
+    if kind == "persons":
+        groups: dict[float, list] = {}
+        for f in files:
+            far = 1 if f.name.endswith("_far.csv") else 0
+            with f.open(encoding="utf-8") as fh:
+                for r in csv.DictReader(fh):
+                    groups.setdefault(round(float(r["t"]), 3), []).append(
+                        [round(float(r[k]), 1) for k in ("x1", "y1", "x2", "y2")] + [round(float(r["conf"]), 2),
+                         round(float(r["foot_x"]), 1), round(float(r["foot_y"]), 1), far])
+        ts = sorted(groups)
+        data = {"t": ts, "p": [groups[t] for t in ts]}
+    else:
+        xs, ys, ss, ts = [], [], [], []
+        with files[0].open(encoding="utf-8-sig") as fh:
+            for r in csv.DictReader(fh):
+                ts.append(float(r["timestamp_s"]))
+                ok = r["x"] not in ("", "nan")
+                xs.append(round(float(r["x"]), 1) if ok else None); ys.append(round(float(r["y"]), 1) if ok else None)
+                ss.append({"detected": "d", "interpolated": "i"}.get(r["source"], "m"))
+        fps = (len(ts) - 1) / (ts[-1] - ts[0]) if len(ts) > 1 and ts[-1] > ts[0] else 30.0
+        data = {"fps": round(fps, 4), "t0": ts[0] if ts else 0.0, "x": xs, "y": ys, "s": "".join(ss)}
+    _FRAME_CACHE.clear() if len(_FRAME_CACHE) > 8 else None
+    _FRAME_CACHE[key] = data
+    return data
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -189,6 +235,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(data)
         if m := re.fullmatch(rf"/api/{ID_RE}/court", p):
             return self._json(self._court_payload(m.group(1)))
+        if m := re.fullmatch(rf"/api/{ID_RE}/frames/(persons|shuttle)", p):
+            try:
+                return self._json(_frame_data(m.group(1), m.group(2)))
+            except FileNotFoundError as exc:
+                return self._error(404, str(exc))
         if m := re.fullmatch(rf"/api/{ID_RE}/data/([A-Za-z0-9_]+)", p):
             path = OUTPUTS_DIR / m.group(1) / "web" / f"{m.group(2)}.json"
             if not path.exists():
