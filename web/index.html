@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>羽毛球复盘工作台</title>
+<link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+<header id="topbar">
+  <select id="videoSelect" title="切换视频"></select>
+  <nav id="viewTabs"></nav>
+  <div id="layerToggles"><span class="dim">图层：</span></div>
+</header>
+
+<aside id="side">
+  <div id="sideHead"><b>回合列表</b><div class="dim small" id="sideSum"></div></div>
+  <div id="rallyList"></div>
+</aside>
+
+<main id="stage">
+  <div id="vwrap">
+    <video id="video" preload="auto"></video>
+    <canvas id="overlay"></canvas>
+    <div id="badge"></div>
+    <div id="toast"></div>
+  </div>
+</main>
+
+<section id="panel">
+  <div id="panelHead"><b id="panelTitle"></b><button id="panelWide" title="面板加宽 / 恢复">⇔</button></div>
+  <div id="panelBody"></div>
+</section>
+
+<footer id="bottom">
+  <canvas id="timeline" title="点击跳转；绿色是回合，金色是当前这一分"></canvas>
+  <div id="controls">
+    <button id="playBtn" title="播放 / 暂停（空格）">▶</button>
+    <span id="clock" class="mono">00:00.0 / 00:00</span>
+    <span class="sep"></span>
+    <span class="dim">模式</span>
+    <button data-mode="skip" title="只播每一分，自动跳过空闲">连播（跳过空闲）</button>
+    <button data-mode="one" title="播完当前这一分就暂停">只播这一分</button>
+    <button data-mode="all" title="正常播放原片">原片</button>
+    <span class="sep"></span>
+    <span class="dim">速度</span>
+    <button data-rate="0.25">0.25×</button><button data-rate="0.5">0.5×</button><button data-rate="1">1×</button><button data-rate="2">2×</button>
+    <span class="sep"></span>
+    <button id="saveBtn" title="保存修正（S）">保存修正</button>
+    <span id="status" class="dim"></span>
+  </div>
+</footer>
+
+<script type="module" src="/static/js/main.js"></script>
+</body>
+</html>

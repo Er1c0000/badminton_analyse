@@ -4,7 +4,8 @@
   detect   doubles01                                  整图人体检测
   detect   doubles01 --crop x0,y0,x1,y1 --imgsz 1280 --tag far   远端放大检测（可选）
   segment  doubles01                                  切出每一分 -> outputs/doubles01/segments.json
-  review   doubles01                                  打开复盘页，检查和修正 -> labels/doubles01_segments.json
+  web      [doubles01] [--view heatmap]               打开工作台
+  review   doubles01                                  打开工作台的片段视图，检查和修正 -> labels/doubles01_segments.json
   export   doubles01 [--clips]                        导出去掉空闲时间的合集视频和字幕
 """
 from __future__ import annotations
@@ -34,10 +35,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--no-audio", action="store_true", help="不用音频击球声")
     p.add_argument("--set", nargs="*", default=[], metavar="参数=值", help="覆盖 SegmentParams，如 on_threshold=1.5")
 
-    p = sub.add_parser("review", help="打开复盘页")
-    p.add_argument("video_id")
-    p.add_argument("--port", type=int, default=8000)
-    p.add_argument("--no-browser", action="store_true")
+    for name, helptext in (("web", "打开工作台"), ("review", "打开工作台的片段视图（等同 web --view segments）")):
+        p = sub.add_parser(name, help=helptext)
+        p.add_argument("video_id", nargs="?" if name == "web" else None)
+        p.add_argument("--view", default=None if name == "web" else "segments")
+        p.add_argument("--port", type=int, default=8000)
+        p.add_argument("--no-browser", action="store_true")
 
     p = sub.add_parser("export", help="导出合集视频、字幕（人工修正优先）")
     p.add_argument("video_id")
@@ -75,9 +78,9 @@ def main(argv: list[str] | None = None) -> None:
         print(f"[segment] 切出 {len(segs)} 分，保留 {kept / 60:.1f} 分钟 / 原片 {duration / 60:.1f} 分钟"
               f"（{kept / duration * 100:.0f}%）-> {path}", flush=True)
 
-    elif args.cmd == "review":
-        from .review import serve
-        serve(args.video_id, port=args.port, open_browser=not args.no_browser)
+    elif args.cmd in ("web", "review"):
+        from .server import serve
+        serve(args.video_id, view=args.view, port=args.port, open_browser=not args.no_browser)
 
     elif args.cmd == "export":
         from .export import export_clips, export_condensed, write_srt_condensed, write_srt_original

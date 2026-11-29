@@ -30,7 +30,9 @@ videos/clips/  剪出的短片，附 _provenance.json
 configs/       球场标定等配置，按视频编号命名，如 doubles02_court.json
 labels/        人工标注和修正，如 doubles02_id_fixes.json
 outputs/<编号>/ 生成结果，如 outputs/doubles02/composite.mp4
-src/badminton_review/  自己的代码，入口 python -m badminton_review <子命令> <编号>
+src/badminton_review/  自己的代码，入口 python -m badminton_review <子命令> <编号>；server.py 是工作台后端
+web/           工作台前端（原生 JS 模块，不用构建工具），方案见 docs/frontend.md
+tests/         验收脚本，如 web_w1.mjs（无界面 Chrome 实际操作页面）
 models/        模型权重（yolo11n-pose.pt，SHA256 见 validation/Badminton-Tracker/models/pose_manifest.json）
 run.bat        Windows 下的启动脚本，PowerShell 里要写成 .\run.bat review doubles01
 working/       临时文件、日志、探索图，可以随时删
@@ -59,6 +61,7 @@ validation/    第三方基线
 - 报告数字时写明分母和容差，例如“113/150 帧出点”“±3 帧内召回 85%”。
 - 区分模型原始检出、插值补全和人工标注，三者不能混在一起算指标。
 - 没有实际跑过的就写“未验证”，不要根据文档推断效果。
+- 前端改动要在浏览器里实际验证：用 `tests/` 下的无界面 Chrome 脚本操作页面，并查看截图。测试不能保存 `labels/doubles01_segments.json`（用户的人工标注），只在 doubles02 上测保存，测完删除测试产生的文件。
 - 每完成一个阶段，在 roadmap.md 里勾选进度，把实测结果和结论写进 plan.md 的验证记录。
 
 ## 文档
