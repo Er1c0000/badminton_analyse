@@ -2,7 +2,7 @@ import { emit } from './state.js';
 // 近端两人每一分的轨迹 A、B（identity 命令生成），画面图层、站位视图、片段视图共用。
 // 相邻的分近端是同一对人就算同一局，整局里 A、B 指同一个人；衣服变了就是新的一局。
 // 每个点：[t, 球场x, 球场y, 被挡, 框序号, x1, y1, x2, y2]。
-export const NEAR_COLORS = { A: '#3987e5', B: '#199e70' };   // 分类色第 1、3 位，和远端橙色在深色背景上校验通过
+export const NEAR_COLORS = { A: '#3987e5', B: '#d95926' };   // 蓝、橙（dataviz 分类色第 1、2 位），深色背景上差异 31.8、色盲检查通过；远端用中性灰，不占颜色
 
 const nt = { vid: null, rallies: null, games: [], loading: null };
 

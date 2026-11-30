@@ -28,8 +28,8 @@ try {
   await t.js(`(() => { const v = document.getElementById('video'); v.currentTime = ${seg}; })()`); await sleep(700);
   await t.js(`[...document.querySelectorAll('#layerToggles label')].find(l => l.textContent.includes('近端 A/B')).querySelector('input').click()`); await sleep(1200);
   const nA = await countColor('Math.abs(d[i]-0x39) < 14 && Math.abs(d[i+1]-0x87) < 14 && Math.abs(d[i+2]-0xe5) < 14');
-  const nB = await countColor('Math.abs(d[i]-0x19) < 14 && Math.abs(d[i+1]-0x9e) < 14 && Math.abs(d[i+2]-0x70) < 14');
-  t.check('近端 A/B 图层：画出 A（蓝）、B（青绿）两个框', nA > 100 && nB > 100, `A 色像素 ${nA}，B 色像素 ${nB}`);
+  const nB = await countColor('Math.abs(d[i]-0xd9) < 14 && Math.abs(d[i+1]-0x59) < 14 && Math.abs(d[i+2]-0x26) < 14');
+  t.check('近端 A/B 图层：画出 A（蓝）、B（橙）两个框', nA > 100 && nB > 100, `A 色像素 ${nA}，B 色像素 ${nB}`);
   await t.shot('layers');
   // 播放时不卡：播 2 秒，看视频时间是否正常前进
   const a = await t.js(`document.getElementById('video').currentTime`);

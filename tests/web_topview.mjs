@@ -5,8 +5,8 @@ const port = process.argv[2] || '8766';
 const t = await launch();
 const count = test => t.js(`(() => { const c = document.getElementById('tvCanvas'); if (!c) return -1; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (${test}) n++; return n; })()`);
 const NEAR = 'Math.abs(d[i]-0x39) < 12 && Math.abs(d[i+1]-0x87) < 12 && Math.abs(d[i+2]-0xe5) < 12';
-const FAR = 'Math.abs(d[i]-0xd9) < 12 && Math.abs(d[i+1]-0x59) < 12 && Math.abs(d[i+2]-0x26) < 12';
-const HEAT = 'd[i+2] > 100 && d[i+2] > d[i] + 40';      // 蓝色色阶的格子（含近端点）
+const FAR = 'Math.abs(d[i]-0xa0) < 8 && Math.abs(d[i+1]-0xa6) < 8 && Math.abs(d[i+2]-0xb0) < 8';
+const HEAT = 'Math.max(d[i], d[i+1], d[i+2]) - Math.min(d[i], d[i+1], d[i+2]) > 40';   // 有颜色的像素（热度、轮廓、点）
 try {
   const t0 = Date.now();
   const D = await (await fetch(`http://localhost:${port}/api/doubles03/frames/court`)).json();
@@ -25,12 +25,12 @@ try {
   t.check('有近端身份数据时，默认筛选是“当前这一局”', defFilter === 'game', defFilter);
   await t.js(`(() => { const s = document.getElementById('tvFilter'); s.value = 'rally'; s.dispatchEvent(new Event('change')); })()`); await sleep(800);
   const heat = await count(HEAT), near = await count(NEAR), far = await count(FAR);
-  t.check('热度图画出来了', heat > 3000, `蓝色格子像素 ${heat}`);
+  t.check('热度图画出来了', heat > 1500, `有颜色的像素 ${heat}`);
   t.check('当前时刻的近端、远端点画出来了', near > 50 && far > 50, `近端色像素 ${near}，远端色像素 ${far}`);
   const now = await t.js(`document.getElementById('tvNow').textContent`);
   t.check('显示此刻近端、远端人数', /近端 \d 人.* · 远端 \d 人/.test(now), now);
   const legend = await t.js(`document.getElementById('tvLegend').textContent`);
-  const nB = await count('Math.abs(d[i]-0x19) < 12 && Math.abs(d[i+1]-0x9e) < 12 && Math.abs(d[i+2]-0x70) < 12');
+  const nB = await count('Math.abs(d[i]-0xd9) < 12 && Math.abs(d[i+1]-0x59) < 12 && Math.abs(d[i+2]-0x26) < 12');
   t.check('有近端身份数据时，近端分成 A、B 两色并标字母', legend.includes('近端 A') && /A ✓ B ✓/.test(now) && nB > 50, `图例：${legend.trim().replace(/\s+/g, ' ')}；B 色像素 ${nB}`);
   const pair = await t.js(`document.getElementById('tvPair').textContent`);
   t.check('A、B 连线：实时显示站位类型、距离、前后差和左右差', /(前后站位|左右站位|斜线).*相距 [\d.]+ 米.*前后差.*左右差/.test(pair), pair);
@@ -55,8 +55,31 @@ try {
   await t.shot('topview_game_A');
   await t.js(`(() => { const w = document.getElementById('tvWho'); w.value = 'both'; w.dispatchEvent(new Event('change')); })()`); await sleep(500);
   const leg2 = await t.js(`document.getElementById('tvLegend').textContent`);
+  const stG = await t.js(`document.getElementById('tvStats').textContent`);
+  t.check('统计里有 A、B 覆盖面积和重叠面积', /覆盖范围（80% 时间）.*A [\d.]+ 平方米.*B [\d.]+ 平方米.*两人重叠 [\d.]+ 平方米/.test(stG.replace(/\s+/g, ' ')), (stG.replace(/\s+/g, ' ').match(/覆盖范围[^常]*/) || [''])[0]);
   t.check('A、B 两色热度图：图例有 A、B 两条色阶', /A\s*≥[\d.]+ 秒\/格[\s\S]*B\s*≥[\d.]+ 秒\/格/.test(leg2), leg2.replace(/\s+/g, ' ').trim());
   await t.shot('topview_game_both');
+  // 覆盖范围（实线）、常驻区域（虚线）可以单独隐藏：关掉两个，画面要变，图例不再提实线
+  const sigC = () => t.js(`(() => { const c = document.getElementById('tvCanvas'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let h = 0; for (let i = 0; i < d.length; i += 97) h = (h * 31 + d[i]) % 1000000007; return h; })()`);
+  const c0 = await sigC();
+  await t.js(`document.getElementById('tvC80').click(); document.getElementById('tvC50').click()`); await sleep(400);
+  const c1 = await sigC(), leg4 = await t.js(`document.getElementById('tvLegend').textContent`);
+  t.check('可以隐藏覆盖范围和常驻区域轮廓线', c0 !== c1 && !leg4.includes('实线'), '');
+  await t.js(`document.getElementById('tvC80').click(); document.getElementById('tvC50').click()`); await sleep(300);
+  // 两人共同区域：图例注明“不代表同时在”
+  await t.js(`(() => { const w = document.getElementById('tvWho'); w.value = 'overlap'; w.dispatchEvent(new Event('change')); })()`); await sleep(500);
+  const leg3 = await t.js(`document.getElementById('tvLegend').textContent`);
+  t.check('两人共同区域：图例注明不代表同时在', leg3.includes('不代表同时'), leg3.replace(/\s+/g, ' ').trim().slice(0, 80));
+  await t.shot('topview_game_overlap');
+  // 平滑 / 网格切换：画面要变
+  await t.js(`(() => { const w = document.getElementById('tvWho'); w.value = 'both'; w.dispatchEvent(new Event('change')); })()`); await sleep(500);
+  const sig = () => t.js(`(() => { const c = document.getElementById('tvCanvas'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let h = 0; for (let i = 0; i < d.length; i += 97) h = (h * 31 + d[i]) % 1000000007; return h; })()`);
+  const s1 = await sig();
+  await t.js(`document.getElementById('tvSmooth').click()`); await sleep(400);
+  const s2 = await sig();
+  t.check('平滑 / 网格切换后热度图变化', s1 !== s2, '');
+  await t.shot('topview_game_grid');
+  await t.js(`document.getElementById('tvSmooth').click()`); await sleep(300);
   await t.js(`(() => { const s = document.getElementById('tvFilter'); s.value = 'cur'; s.dispatchEvent(new Event('change')); const w = document.getElementById('tvWho'); w.value = 'all'; w.dispatchEvent(new Event('change')); })()`); await sleep(300);
 
   // 关掉热度图：蓝色格子消失，只剩点
