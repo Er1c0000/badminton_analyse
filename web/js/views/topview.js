@@ -3,6 +3,7 @@
 // 还不区分是谁（阶段 3 做），按脚点在网的哪一侧分近端 / 远端。
 import { state, on, fmt } from '../state.js';
 import { segs } from '../segments.js';
+import { loadNearTracks, hasNearTracks, nearAt, NEAR_COLORS, gameAt, nearRallies } from '../neartracks.js';
 
 const W = 6.10, L = 13.40, NET = 6.70, SINGLES = 0.46, SHORT = 1.98, LONG_D = 0.76;
 const X0 = -0.8, X1 = W + 0.8, Y0 = -0.3, Y1 = L + 1.5;     // 和自动主场选区的外扩余量一致
@@ -12,10 +13,11 @@ const TRAIL_S = 2;
 const C = { near: '#3987e5', far: '#d95926', surface: '#1f2229', line: '#8a8f98', net: '#c9ccd2', text: '#c9ccd2' };
 // 单一蓝色色阶（dataviz 参考色板 blue 700→100）：深色背景上数值越小越接近背景，越大越亮
 const RAMP = ['#0d366b', '#104281', '#184f95', '#1c5cab', '#256abf', '#2a78d6', '#3987e5', '#5598e7', '#6da7ec', '#86b6ef', '#9ec5f4', '#b7d3f6', '#cde2fb'];
-const FILTERS = { all: '全部时间', rally: '仅回合内', idle: '仅空闲', cur: '当前这一分' };
+const FILTERS = { all: '全部时间', rally: '仅回合内', idle: '仅空闲', game: '当前这一局', cur: '当前这一分' };
+const WHO = { all: '所有人', A: '只看近端 A', B: '只看近端 B' };
 
 const tv = { vid: null, data: null, loading: null, error: null, body: null, canvas: null, bg: null, k: 1,
-             heat: true, filter: 'rally', grid: null, gridMax: 1, stats: null };
+             heat: true, filter: 'rally', who: 'all', grid: null, gridMax: 1, stats: null };
 
 const half = y => (y < NET ? 'near' : 'far');
 
@@ -35,6 +37,11 @@ async function ensureData(id) {
 function intervals() {
   const live = segs.list.filter(s => !s.deleted).map(s => [s.start_s, s.end_s]).sort((a, b) => a[0] - b[0]);
   if (tv.filter === 'cur') { const s = segs.list[segs.cur]; return s && !s.deleted ? [[s.start_s, s.end_s]] : []; }
+  if (tv.filter === 'game') {      // 当前这一局：近端身份数据里和当前这一分同一局的所有分
+    const s = segs.list[segs.cur] || null;
+    const g = gameAt(s ? (s.start_s + s.end_s) / 2 : state.time); if (!g) return [];
+    return g.game.rallies.map(i => nearRallies()[i]).map(r => [r.start_s, r.end_s]);
+  }
   return live;
 }
 function selector() {
@@ -67,6 +74,24 @@ function computeHeat() {
     if (nNear === 2) st.two++;
   }
   // 色阶上限取非零格子的 98 百分位，避免几个久站的格子（比如发球位）把其余格子都压暗
+  // 近端 A、B 各自的分区占比（只在回合内有 A、B）；只看 A 或 B 时热度图也只算这个人
+  st.person = null;
+  if (hasNearTracks()) {
+    st.person = {};
+    if (tv.who !== 'all') grid.fill(0);
+    for (const n of ['A', 'B']) {
+      const z = { n: 0, back: 0, mid: 0, front: 0, left: 0, right: 0 };
+      for (const r of nearRallies()) for (const [t, x, y] of r[n] || []) {
+        if (!keep(t)) continue;
+        z.n++; z[y < NET / 3 ? 'back' : y < NET * 2 / 3 ? 'mid' : 'front']++; z[x < W / 2 ? 'left' : 'right']++;
+        if (tv.who === n) {
+          const gx = Math.floor((x - X0) / CELL), gy = Math.floor((y - Y0) / CELL);
+          if (gx >= 0 && gx < NX && gy >= 0 && gy < NY) grid[gy * NX + gx] += d.dt;
+        }
+      }
+      st.person[n] = z;
+    }
+  }
   const nz = [...grid].filter(v => v > 0).sort((a, b) => a - b);
   tv.gridMax = nz.length ? Math.max(nz[Math.floor(nz.length * 0.98)], d.dt) : 1;
   tv.grid = grid; tv.stats = st;
@@ -109,6 +134,18 @@ function sampleIndex(t) {           // 最后一个 <= t 的采样
   return lo;
 }
 
+function dot(g, x, y, color, label) {      // 当前位置：实心点 + 描边（叠在蓝色热度图上用白圈，否则近端蓝点会淹没），可带字母
+  const [cx, cy] = px(x, y);
+  g.beginPath(); g.arc(cx, cy, 6, 0, Math.PI * 2);
+  g.fillStyle = color; g.fill(); g.lineWidth = 2; g.strokeStyle = tv.heat ? '#ffffff' : C.surface; g.stroke();
+  if (label) { g.font = 'bold 12px sans-serif'; g.lineWidth = 3; g.strokeStyle = C.surface; g.strokeText(label, cx + 8, cy + 4); g.fillStyle = '#fff'; g.fillText(label, cx + 8, cy + 4); }
+}
+function trailDot(g, x, y, color, a) {
+  const [cx, cy] = px(x, y);
+  g.globalAlpha = 0.15 + 0.45 * a; g.fillStyle = color;
+  g.beginPath(); g.arc(cx, cy, 2, 0, Math.PI * 2); g.fill(); g.globalAlpha = 1;
+}
+
 function drawFrame(t = state.time) {
   if (!tv.canvas || !tv.data || state.view !== 'heatmap') return;
   if (!tv.bg) drawBackground();
@@ -116,24 +153,25 @@ function drawFrame(t = state.time) {
   g.drawImage(tv.bg, 0, 0);
   const i = sampleIndex(t); const info = tv.body.querySelector('#tvNow');
   if (i < 0 || t - tv.data.t[i] > 0.5) { if (info) info.textContent = '此刻没有站位数据（摄像机在动或还没检测到）'; return; }
-  // 尾迹：过去 2 秒的脚点，越早越淡
-  for (let j = i; j >= 0 && tv.data.t[j] > t - TRAIL_S; j--) {
+  // 回合内、有近端身份数据时：近端按 A、B 分色，没接到 A、B 上的近端框（路人）画成灰色小圈
+  const ab = hasNearTracks() ? nearAt(t, TRAIL_S) : null;
+  const useAB = !!ab;
+  for (let j = i; j >= 0 && tv.data.t[j] > t - TRAIL_S; j--) {          // 尾迹：过去 2 秒，越早越淡
     const a = 1 - (t - tv.data.t[j]) / TRAIL_S;
-    for (const [x, y] of tv.data.p[j]) {
-      const [cx, cy] = px(x, y);
-      g.globalAlpha = 0.15 + 0.45 * a; g.fillStyle = C[half(y)];
-      g.beginPath(); g.arc(cx, cy, 2, 0, Math.PI * 2); g.fill();
-    }
+    for (const [x, y] of tv.data.p[j]) if (!useAB || half(y) === 'far') trailDot(g, x, y, C[half(y)], a);
   }
-  g.globalAlpha = 1;
+  if (useAB) for (const n of ['A', 'B']) for (const p of ab[n + 'trail']) trailDot(g, p[1], p[2], NEAR_COLORS[n], 1 - (t - p[0]) / TRAIL_S);
   const now = tv.data.p[i];
-  for (const [x, y] of now) {              // 当前位置：实心点 + 2px 背景色描边
-    const [cx, cy] = px(x, y);
-    g.beginPath(); g.arc(cx, cy, 6, 0, Math.PI * 2);
-    g.fillStyle = C[half(y)]; g.fill(); g.lineWidth = 2; g.strokeStyle = tv.heat ? '#ffffff' : C.surface; g.stroke();   // 叠在蓝色热度图上时用白圈，否则近端蓝点会淹没
+  let nNear = 0, nFar = 0, nOther = 0;
+  for (const [x, y] of now) {
+    if (half(y) === 'far') { dot(g, x, y, C.far); nFar++; continue; }
+    nNear++;
+    if (!useAB) { dot(g, x, y, C.near); continue; }
+    const mine = ['A', 'B'].some(n => ab[n] && Math.abs(ab[n][1] - x) < 0.02 && Math.abs(ab[n][2] - y) < 0.02);
+    if (!mine) { const [cx, cy] = px(x, y); g.beginPath(); g.arc(cx, cy, 4, 0, Math.PI * 2); g.lineWidth = 1.5; g.strokeStyle = '#9aa0aa'; g.stroke(); nOther++; }
   }
-  const nNear = now.filter(([, y]) => y < NET).length;
-  if (info) info.textContent = `${fmt.mmss(t, 1)} · 近端 ${nNear} 人 · 远端 ${now.length - nNear} 人`;
+  if (useAB) for (const n of ['A', 'B']) if (ab[n]) dot(g, ab[n][1], ab[n][2], NEAR_COLORS[n], n);
+  if (info) info.textContent = `${fmt.mmss(t, 1)} · 近端 ${nNear} 人${useAB ? `（A ${ab.A ? '✓' : '—'} B ${ab.B ? '✓' : '—'}${nOther ? `，${nOther} 个未分配` : ''}）` : ''} · 远端 ${nFar} 人`;
 }
 
 function pct(a, b) { return b ? `${Math.round(a / b * 100)}%` : '—'; }
@@ -146,6 +184,9 @@ function statsHtml() {
       <tr><td>近端正好 2 人</td><td>${s.two}/${s.samples}（${pct(s.two, s.samples)}）</td></tr>
       <tr><td>近端前 / 中 / 后场</td><td>${pct(z.front, n)} / ${pct(z.mid, n)} / ${pct(z.back, n)}</td></tr>
       <tr><td>近端左 / 右半边</td><td>${pct(z.left, n)} / ${pct(z.right, n)}</td></tr>
+      ${s.person ? ['A', 'B'].map(k => { const q = s.person[k]; return `
+      <tr><td><i class="dotc" style="background:${NEAR_COLORS[k]}"></i>${k} 前 / 中 / 后</td><td>${pct(q.front, q.n)} / ${pct(q.mid, q.n)} / ${pct(q.back, q.n)}（${q.n} 个点）</td></tr>
+      <tr><td><i class="dotc" style="background:${NEAR_COLORS[k]}"></i>${k} 左 / 右</td><td>${pct(q.left, q.n)} / ${pct(q.right, q.n)}</td></tr>`; }).join('') : ''}
     </table>
     <div class="dim small" style="margin-top:4px">前中后场按近端半场三等分（每段约 2.23 米）；百分比的分母是近端的脚点数 ${n}（每个采样时刻每人算一个），只用模型检出，没有插值或人工标注。</div>`;
 }
@@ -154,7 +195,8 @@ function legendHtml() {
   const bar = RAMP.map(c => `<span style="background:${c}"></span>`).join('');
   return `
     <div class="tv-legend">
-      <span><i style="background:${C.near}"></i>近端（我方）</span>
+      ${hasNearTracks() ? `<span><i style="background:${NEAR_COLORS.A}"></i>近端 A</span><span><i style="background:${NEAR_COLORS.B}"></i>近端 B</span>`
+        : `<span><i style="background:${C.near}"></i>近端（我方）</span>`}
       <span><i style="background:${C.far}"></i>远端（对手）</span>
       ${tv.heat ? `<span class="dim">格子 ${CELL} 米</span>` : ''}
     </div>
@@ -202,21 +244,23 @@ export default {
   async render(el, video) {
     tv.body = el;
     el.innerHTML = '<div class="dim">正在换算站位（第一次打开约 5–10 秒）…</div>';
-    await ensureData(video.id);
+    await Promise.all([ensureData(video.id), video.has.near_tracks ? loadNearTracks(video.id) : null]);
     if (state.view !== 'heatmap' || tv.body !== el) return;
     if (tv.error) { el.innerHTML = `<div class="placeholder">${tv.error}</div>`; return; }
     el.innerHTML = `
       <div class="tv-controls">
         <label><input type="checkbox" id="tvHeat" ${tv.heat ? 'checked' : ''}> 热度图</label>
+        ${hasNearTracks() ? `<select id="tvWho">${Object.entries(WHO).map(([k, v]) => `<option value="${k}" ${k === tv.who ? 'selected' : ''}>${v}</option>`).join('')}</select>` : ''}
         <select id="tvFilter">${Object.entries(FILTERS).map(([k, v]) => `<option value="${k}" ${k === tv.filter ? 'selected' : ''}>${v}</option>`).join('')}</select>
       </div>
       <div id="tvLegend"></div>
       <div class="tv-wrap"><canvas id="tvCanvas"></canvas><div id="tvTip" class="tv-tip"></div></div>
       <div id="tvNow" class="small mono" style="margin:4px 0"></div>
       <h4>站位统计（${FILTERS[tv.filter]}）</h4><div id="tvStats"></div>
-      <div class="dim small" style="margin-top:8px">还没区分是谁，按网的哪一侧分近端 / 远端。远端人小、容易被挡，位置误差比近端大，只作参考。</div>`;
+      <div class="dim small" style="margin-top:8px">${hasNearTracks() ? '近端 A、B 只在一分之内区分（A 是这一分出现最多的人），跨分还没对应到同一个人；回合外不分 A、B。' : '还没区分是谁，按网的哪一侧分近端 / 远端。'}远端人小、容易被挡，位置误差比近端大，只作参考。</div>`;
     tv.canvas = el.querySelector('#tvCanvas');
     el.querySelector('#tvHeat').onchange = e => { tv.heat = e.target.checked; refreshHeat(); };
+    const who = el.querySelector('#tvWho'); if (who) who.onchange = e => { tv.who = e.target.value; refreshHeat(); };
     el.querySelector('#tvFilter').onchange = e => { tv.filter = e.target.value; el.querySelector('h4').textContent = `站位统计（${FILTERS[tv.filter]}）`; refreshHeat(); };
     tv.canvas.addEventListener('mousemove', hover);
     tv.canvas.addEventListener('mouseleave', () => { el.querySelector('#tvTip').style.display = 'none'; });
@@ -231,4 +275,5 @@ export default {
 
 on('frame', t => drawFrame(t));
 on('segments', () => { if (tv.filter !== 'all') refreshHeat(); });
-on('cur', () => { if (tv.filter === 'cur') refreshHeat(); });
+on('cur', () => { if (tv.filter === 'cur' || tv.filter === 'game') refreshHeat(); });
+on('nearTracks', () => { if (tv.filter === 'game' || tv.who !== 'all' || tv.stats?.person) refreshHeat(); });

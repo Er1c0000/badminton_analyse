@@ -180,8 +180,9 @@ def _iou(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return inter / (area_a[:, None] + area_b[None, :] - inter + 1e-9)
 
 
-def load_people_in_court(video_id: str, params: SegmentParams) -> dict[float, np.ndarray]:
-    """按采样时刻分组，返回 {t: M×4 数组 (foot_x, foot_y, height, conf)}，只含主场选区内的人。"""
+def load_people_in_court(video_id: str, params: SegmentParams, full: bool = False) -> dict[float, np.ndarray]:
+    """按采样时刻分组，返回 {t: M×4 数组 (foot_x, foot_y, height, conf)}，只含主场选区内的人。
+    full=True 时返回 M×9 原始行 (t, x1, y1, x2, y2, conf, foot_x, foot_y, far)，far=1 是远端放大检测的框。"""
     out = output_dir(video_id)
     main = _load_persons(out / "persons.csv")
     far = _load_persons(out / "persons_far.csv")
@@ -189,7 +190,8 @@ def load_people_in_court(video_id: str, params: SegmentParams) -> dict[float, np
     paths = {id(p): MplPath(p) for _, p in timeline}
     img_h = (_roi_config(video_id).get("image_size") or [None, None])[1]
     groups: dict[float, list[np.ndarray]] = {}
-    for arr in (main, far):
+    for k, arr in enumerate((main, far)):
+        arr = np.c_[arr, np.full(len(arr), k)]
         for t in np.unique(arr[:, 0]):
             groups.setdefault(round(float(t), 3), []).append(arr[arr[:, 0] == t])
     result = {}
@@ -209,7 +211,7 @@ def load_people_in_court(video_id: str, params: SegmentParams) -> dict[float, np
             det = det[:0]
         else:
             det = det[paths[id(poly)].contains_points(det[:, 6:8])]
-        result[t] = np.c_[det[:, 6], det[:, 7], det[:, 4] - det[:, 2], det[:, 5]]
+        result[t] = det if full else np.c_[det[:, 6], det[:, 7], det[:, 4] - det[:, 2], det[:, 5]]
     return dict(sorted(result.items()))
 
 

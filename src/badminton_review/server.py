@@ -15,6 +15,8 @@ GET  /api/<编号>/court               场地模型、已保存的标定（投�
 GET  /api/<编号>/frames/persons      叠加层用：各采样时刻的人框和脚点
 GET  /api/<编号>/frames/shuttle      叠加层用：每帧的球位置（检出 / 插值 / 缺失）
 GET  /api/<编号>/frames/court        俯视站位用：各采样时刻主场内的人脚点（球场坐标，米）
+GET  /api/<编号>/near_tracks         近端两人每一分的轨迹 A、B（identity 命令生成）
+POST /api/<编号>/games               {action: split|join|swap, t}：修正分局 / 对调 A、B，存到 labels/<编号>_games.json
 POST /api/<编号>/court               {from_s, points, dry_run}：拟合并保存场地标定到 configs/<编号>_court.json
 """
 from __future__ import annotations
@@ -89,6 +91,7 @@ def video_info(vid: str) -> dict:
             "persons_far": (out / "persons_far.csv").exists(),
             "shuttle": (out / "shuttle.csv").exists(),
             "court": (CONFIGS_DIR / f"{vid}_court.json").exists(),
+            "near_tracks": (out / "near_tracks.json").exists() or (out / "near_feats.npz").exists(),
             "signals": (out / "signals.csv").exists(),
             "roi": (CONFIGS_DIR / f"{vid}_roi.json").exists(),
             "web_data": sorted(p.stem for p in (out / "web").glob("*.json")) if (out / "web").exists() else [],
@@ -248,6 +251,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(_frame_data(m.group(1), m.group(2)))
             except FileNotFoundError as exc:
                 return self._error(404, str(exc))
+        if m := re.fullmatch(rf"/api/{ID_RE}/near_tracks", p):
+            vid = m.group(1)
+            path = OUTPUTS_DIR / vid / "near_tracks.json"
+            from .identity import build_tracks, tracks_stale
+            if tracks_stale(vid):      # 分段或分局修正变了（比如在工作台里保存了修正）：重算，约 3 秒
+                build_tracks(vid)
+            if not path.exists():
+                return self._error(404, f"还没有近端身份数据，先运行 .\\run.bat identity {m.group(1)}")
+            return self._file(path)
         if m := re.fullmatch(rf"/api/{ID_RE}/data/([A-Za-z0-9_]+)", p):
             path = OUTPUTS_DIR / m.group(1) / "web" / f"{m.group(2)}.json"
             if not path.exists():
@@ -270,6 +282,8 @@ class Handler(BaseHTTPRequestHandler):
         if m := re.fullmatch(rf"/api/{ID_RE}/court", p):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
             return self._save_court(m.group(1), data)
+        if m := re.fullmatch(rf"/api/{ID_RE}/games", p):
+            return self._edit_games(m.group(1), json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8")))
         if m := re.fullmatch(rf"/api/{ID_RE}/segments", p):
             vid = m.group(1)
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
@@ -280,6 +294,27 @@ class Handler(BaseHTTPRequestHandler):
             path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             return self._json({"saved": path.relative_to(ROOT).as_posix()})
         return self._error(404, "not found")
+
+    def _edit_games(self, vid: str, data: dict) -> None:
+        """{action: split|join|swap, t: 这一分的起点}：再点一次同样的操作就撤销。存到 labels/<编号>_games.json 并重算。"""
+        from .identity import build_tracks, corrections_path, load_corrections
+        action, t = data.get("action"), data.get("t")
+        if action not in ("split", "join", "swap") or not isinstance(t, (int, float)):
+            return self._error(400, "参数不对：需要 action（split / join / swap）和 t（这一分的起点）")
+        corr = load_corrections(vid)
+        hit = [x for x in corr[action] if abs(x - t) < 0.05]
+        if hit:
+            corr[action] = [x for x in corr[action] if x not in hit]
+        else:
+            corr[action].append(round(float(t), 2))
+            other = {"split": "join", "join": "split"}.get(action)
+            if other:      # 拆和合是相反的操作，同一分只留最后一次
+                corr[other] = [x for x in corr[other] if abs(x - t) >= 0.05]
+        LABELS_DIR.mkdir(exist_ok=True)
+        path = corrections_path(vid)
+        path.write_text(json.dumps({"video_id": vid, **corr}, ensure_ascii=False, indent=2), encoding="utf-8")
+        build_tracks(vid)
+        return self._json({"saved": path.relative_to(ROOT).as_posix(), "undone": bool(hit)})
 
     def _get_segments(self, vid: str, query: dict) -> None:
         from .segment import merged_segments

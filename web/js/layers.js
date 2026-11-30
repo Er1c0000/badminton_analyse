@@ -1,5 +1,7 @@
 // 画面叠加图层：人框和脚点、球的位置和尾迹。用来看清“为什么这一段被切成 / 没切成一分”。
-import { registerLayer, ensureRoiData, roiPolygonAt } from './overlay.js';
+import { registerLayer, ensureRoiData, roiPolygonAt, redraw } from './overlay.js';
+import { on } from './state.js';
+import { loadNearTracks, hasNearTracks, nearAt, NEAR_COLORS } from './neartracks.js';
 
 const data = { persons: null, shuttle: null };
 
@@ -73,3 +75,23 @@ registerLayer({
     if (S.s[i] === 'd') { ctx.stroke(); } else { ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]); }   // 虚线圈 = 插值补出来的点
   },
 });
+
+// ---------- 近端两人 A、B ----------
+registerLayer({
+  id: 'near', label: '近端 A/B',
+  available: v => v.has.near_tracks || `还没有近端身份数据，先运行 .\\run.bat identity ${v.id}`,
+  async load(id) { await loadNearTracks(id); },
+  draw(ctx, t, s) {
+    if (!hasNearTracks()) return;
+    const now = nearAt(t); if (!now) return;
+    for (const n of ['A', 'B']) {
+      const p = now[n]; if (!p) continue;
+      const [, , , occ, , x1, y1, x2, y2] = p;
+      ctx.strokeStyle = NEAR_COLORS[n]; ctx.lineWidth = 2.5; ctx.setLineDash(occ ? [5, 3] : []);
+      ctx.strokeRect(x1 * s, y1 * s, (x2 - x1) * s, (y2 - y1) * s); ctx.setLineDash([]);
+      ctx.fillStyle = NEAR_COLORS[n]; ctx.fillRect(x1 * s, y1 * s - 18, 20, 18);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 13px sans-serif'; ctx.fillText(n, x1 * s + 5, y1 * s - 4);
+    }
+  },
+});
+on('nearTracks', () => redraw());   // 修正了分局或对调了 A、B

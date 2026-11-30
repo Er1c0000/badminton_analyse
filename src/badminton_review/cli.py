@@ -45,6 +45,10 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("camera", help="检测摄像机有没有被碰动，分出机位稳定段（outputs/<编号>/camera.json）")
     p.add_argument("video_id")
 
+    p = sub.add_parser("identity", help="近端两人身份：外观特征 + 一分之内的跟踪（outputs/<编号>/near_tracks.json）")
+    p.add_argument("video_id")
+    p.add_argument("--refresh", action="store_true", help="重新提取外观特征")
+
     p = sub.add_parser("launch", help="托管启动工作台（启动工作台.bat 调用它），页面上可一键重启后端")
     p.add_argument("video_id", nargs="?")
     p.add_argument("--port", type=int, default=8000)
@@ -115,6 +119,10 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "camera":
         from .camera import detect
         detect(args.video_id)
+
+    elif args.cmd == "identity":
+        from .identity import run
+        run(args.video_id, refresh=args.refresh)
 
     elif args.cmd == "launch":
         from .launcher import launch

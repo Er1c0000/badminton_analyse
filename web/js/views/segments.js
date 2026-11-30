@@ -1,6 +1,7 @@
 // 片段视图：当前这一分的信息、整体统计、修正快捷键。
 import { state, on, fmt, toast } from '../state.js';
 import { segs } from '../segments.js';
+import { loadNearTracks, gameAt, editGames } from '../neartracks.js';
 
 let body = null;
 
@@ -18,6 +19,7 @@ function html() {
     </table>` : '<div class="dim">没有选中的回合。点左侧列表，或者播放到某一分里。</div>';
   return `
     <h4>选中的一分（修正快捷键作用在它上面）</h4>${cur}
+    ${s && !s.deleted ? nearHtml(s) : ''}
     <h4>核对进度</h4>
     <table>
       <tr><td>已核对到</td><td>${segs.reviewedUntil == null ? '整段（旧格式文件）' : `<span class="mono">${fmt.mmss(segs.reviewedUntil, 1)}</span>`}
@@ -51,16 +53,50 @@ function html() {
     </table>`;
 }
 
+// 近端身份：这一分在第几局；分局错了或 A、B 反了可以在这里改（存到 labels/<编号>_games.json）
+function nearHtml(s) {
+  if (!state.video?.has?.near_tracks) return '';
+  const g = gameAt((s.start_s + s.end_s) / 2);
+  if (!g) return `<h4>近端身份</h4><div class="dim small">这一分还没有近端身份数据（改过分段的话，保存后切换一下视图就会重算）。</div>`;
+  const r = g.rally, mark = [];
+  if (r.game_manual === 'split') mark.push('人工拆开');
+  if (r.game_manual === 'join') mark.push('人工合并');
+  if (r.swapped) mark.push('A、B 已人工对调');
+  if (r.game_uncertain) mark.push('自动判断不确定');
+  return `
+    <h4>近端身份（打开“近端 A/B”图层对照画面）</h4>
+    <table>
+      <tr><td>局</td><td>第 ${g.game.game} 局 / 共 ${g.games} 局 · 这一局的第 ${g.index + 1}/${g.count} 分</td></tr>
+      ${mark.length ? `<tr><td>标记</td><td>${mark.join('，')}</td></tr>` : ''}
+    </table>
+    <div class="near-btns">
+      <button data-near="split" title="近端换了人，但没自动分出新的一局时用。再点一次撤销">从这一分开新局</button>
+      <button data-near="join" ${g.index === 0 && g.game.game > 1 ? '' : 'disabled'} title="和上一局其实是同一对人时用（只在一局的第一分可用）。再点一次撤销">并入上一局</button>
+      <button data-near="swap" title="这一分的 A、B 和这一局的其他分反了时用。再点一次撤销">对调 A、B</button>
+    </div>
+    <div class="dim small" style="margin-top:4px">同一局里 A、B 始终指同一个人；衣服变了就是新的一局。</div>`;
+}
+
 function refresh() {
   if (!body || state.view !== 'segments') return;
   body.innerHTML = html();
+  body.querySelectorAll('[data-near]').forEach(b => b.onclick = async () => {
+    const s = segs.list[segs.cur]; if (!s) return;
+    const g = gameAt((s.start_s + s.end_s) / 2); if (!g) return;
+    b.disabled = true;
+    try {
+      const res = await editGames(state.video.id, b.dataset.near, g.rally.start_s);
+      toast(`${res.undone ? '已撤销' : '已修改'}，存到 ${res.saved}`);
+    } catch (err) { toast(`修改失败：${err.message}`); b.disabled = false; }
+  });
   body.querySelector('#setReviewed').onclick = () => { segs.setReviewed(state.time); toast(`已核对到 → ${fmt.mmss(state.time)}（按 S 保存）`); };
 }
 on('cur', refresh);
 on('segments', refresh);
+on('nearTracks', refresh);
 
 export default {
   id: 'segments', label: '片段', title: '片段：每一分的起止',
   available: v => v.has.segments_auto || v.has.segments_manual || `还没有切片结果，先运行 .\\run.bat segment ${v.id}`,
-  render(el) { body = el; refresh(); },
+  render(el, video) { body = el; refresh(); if (video?.has?.near_tracks) loadNearTracks(video.id); },
 };

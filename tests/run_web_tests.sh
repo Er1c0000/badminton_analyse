@@ -7,7 +7,7 @@
 set -u
 cd "$(dirname "$0")/.."
 PORT=${1:-8766}
-FILES=(labels/doubles02_segments.json configs/doubles02_roi.json configs/doubles02_court.json labels/doubles01_segments.json outputs/doubles02/camera.json)
+FILES=(labels/doubles02_segments.json configs/doubles02_roi.json configs/doubles02_court.json labels/doubles01_segments.json outputs/doubles02/camera.json labels/doubles03_games.json)
 BACKUP=$(mktemp -d)
 for f in "${FILES[@]}"; do
   if [ -f "$f" ]; then mkdir -p "$BACKUP/$(dirname "$f")" && cp -p "$f" "$BACKUP/$f"; fi
@@ -32,7 +32,7 @@ export PYTHONPATH=src
 validation/Badminton-Tracker/.venv/Scripts/python.exe -m badminton_review web --no-browser --port "$PORT" > working/test/web.log 2>&1 &
 for i in $(seq 1 30); do curl -s -o /dev/null "localhost:$PORT/" && break; sleep 0.5; done
 
-for t in ${ONLY:-web_w1 web_roi_review web_split_merge web_camera_roi web_calibrate web_layers web_topview}; do
+for t in ${ONLY:-web_w1 web_roi_review web_split_merge web_camera_roi web_calibrate web_layers web_topview web_games}; do
   restore
   rm -f labels/doubles02_segments.json configs/doubles02_court.json   # 每个测试从“doubles02 没有人工标注、没有场地标定”的状态开始
   if [ "$t" = web_camera_roi ]; then        # 给 doubles02 造一个“摄像机被碰过”的两段机位

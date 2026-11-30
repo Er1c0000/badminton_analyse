@@ -87,6 +87,10 @@ def process(video_id: str, force: bool = False) -> None:
         print(f"\n[处理] 切割{'（用场地标定生成的选区）' if calibrated else '（用手画的主场选区）'}", flush=True)
         from .cli import main as cli_main
         cli_main(["segment", video_id])
+        if calibrated:      # 近端两人身份要用场地标定分近端、远端
+            print(f"
+[处理] 近端两人身份（外观特征约需视频时长的 1/12）", flush=True)
+            cli_main(["identity", video_id])
     else:
         print(f"\n[处理] 还没有场地标定，先不切割。请在工作台“标定”视图里标定场地，"
               f"然后运行 .\\run.bat segment {video_id}", flush=True)

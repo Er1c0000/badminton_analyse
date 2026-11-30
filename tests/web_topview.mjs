@@ -25,7 +25,10 @@ try {
   t.check('热度图画出来了', heat > 3000, `蓝色格子像素 ${heat}`);
   t.check('当前时刻的近端、远端点画出来了', near > 50 && far > 50, `近端色像素 ${near}，远端色像素 ${far}`);
   const now = await t.js(`document.getElementById('tvNow').textContent`);
-  t.check('显示此刻近端、远端人数', /近端 \d 人 · 远端 \d 人/.test(now), now);
+  t.check('显示此刻近端、远端人数', /近端 \d 人.* · 远端 \d 人/.test(now), now);
+  const legend = await t.js(`document.getElementById('tvLegend').textContent`);
+  const nB = await count('Math.abs(d[i]-0x19) < 12 && Math.abs(d[i+1]-0x9e) < 12 && Math.abs(d[i+2]-0x70) < 12');
+  t.check('有近端身份数据时，近端分成 A、B 两色并标字母', legend.includes('近端 A') && /A ✓ B ✓/.test(now) && nB > 50, `图例：${legend.trim().replace(/\s+/g, ' ')}；B 色像素 ${nB}`);
   const statsAll = await t.js(`document.getElementById('tvStats').textContent`);
   t.check('站位统计有分母', /\d+\/\d+/.test(statsAll) && statsAll.includes('前 / 中 / 后场'), statsAll.replace(/\s+/g, ' ').slice(0, 120));
   await t.shot('topview');
@@ -37,6 +40,14 @@ try {
   const nCur = await samples();
   t.check('筛选“当前这一分”只统计这一分', nCur > 0 && nCur < nRally / 10, `仅回合内 ${nRally} 个，当前这一分 ${nCur} 个（这一分 ${(seg[1] - seg[0]).toFixed(1)} 秒）`);
   await t.shot('topview_cur');
+
+  // 当前这一局 + 只看近端 A：样本数介于“这一分”和“回合内”之间；表格里有 A、B 各自的分区占比
+  await t.js(`(() => { const s = document.getElementById('tvFilter'); s.value = 'game'; s.dispatchEvent(new Event('change')); const w = document.getElementById('tvWho'); w.value = 'A'; w.dispatchEvent(new Event('change')); })()`); await sleep(500);
+  const nGame = await samples();
+  const st = await t.js(`document.getElementById('tvStats').textContent`);
+  t.check('筛选“当前这一局”、只看近端 A', nGame > nCur && nGame < nRally && /A 前 \/ 中 \/ 后/.test(st), `这一局 ${nGame} 个采样时刻；${(st.match(/A 前[^）]*）/) || [''])[0]}`);
+  await t.shot('topview_game_A');
+  await t.js(`(() => { const s = document.getElementById('tvFilter'); s.value = 'cur'; s.dispatchEvent(new Event('change')); const w = document.getElementById('tvWho'); w.value = 'all'; w.dispatchEvent(new Event('change')); })()`); await sleep(300);
 
   // 关掉热度图：蓝色格子消失，只剩点
   await t.js(`document.getElementById('tvHeat').click()`); await sleep(400);

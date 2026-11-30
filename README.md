@@ -35,6 +35,7 @@ python -m venv .venv
 2. `.\run.bat process doubles05`：一键做完机位检测、人体检测、球追踪（有显卡环境就用显卡，24 分钟的视频约 6 分钟），中途断了重跑会接着做。
 3. 打开工作台，在“标定”视图里标定场地（每个机位一次，6 个以上的点，近端远端都要有）。
 4. `.\run.bat segment doubles05` 切割；需要的话核对前 5 分钟后 `.\run.bat tune doubles05 --win 0 300 --save` 按这段视频调参，再切一次。
+5. `.\run.bat identity doubles05`：区分每一分里近端的两个人（A、B），工作台里打开“近端 A/B”图层或“站位”视图查看。标定过的视频 `process` 会自动做这一步。
 
 ## 用法
 

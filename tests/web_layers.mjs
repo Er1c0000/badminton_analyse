@@ -23,6 +23,13 @@ try {
   const yellow = await countColor('d[i] > 230 && d[i+1] > 190 && d[i+2] < 120');
   t.check('人框图层：画出了主场内（绿色）的人', green > 200, `绿色像素 ${green}`);
   t.check('球图层：画出了球（黄色）', yellow > 20, `黄色像素 ${yellow}，时刻 ${ts.toFixed(2)} 秒`);
+  // 近端 A/B 图层：跳到第 20 分中间，打开图层，应该画出蓝色（A）和青绿色（B）的框
+  const seg = await t.js(`(async () => { const r = await fetch('/api/doubles03/segments').then(r => r.json()); const s = r.segments.filter(s => !s.deleted)[19]; return (s.start_s + s.end_s) / 2; })()`);
+  await t.js(`(() => { const v = document.getElementById('video'); v.currentTime = ${seg}; })()`); await sleep(700);
+  await t.js(`[...document.querySelectorAll('#layerToggles label')].find(l => l.textContent.includes('近端 A/B')).querySelector('input').click()`); await sleep(1200);
+  const nA = await countColor('Math.abs(d[i]-0x39) < 14 && Math.abs(d[i+1]-0x87) < 14 && Math.abs(d[i+2]-0xe5) < 14');
+  const nB = await countColor('Math.abs(d[i]-0x19) < 14 && Math.abs(d[i+1]-0x9e) < 14 && Math.abs(d[i+2]-0x70) < 14');
+  t.check('近端 A/B 图层：画出 A（蓝）、B（青绿）两个框', nA > 100 && nB > 100, `A 色像素 ${nA}，B 色像素 ${nB}`);
   await t.shot('layers');
   // 播放时不卡：播 2 秒，看视频时间是否正常前进
   const a = await t.js(`document.getElementById('video').currentTime`);
