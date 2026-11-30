@@ -75,7 +75,7 @@ function computeHeat() {
   }
   // 色阶上限取非零格子的 98 百分位，避免几个久站的格子（比如发球位）把其余格子都压暗
   // 近端 A、B 各自的分区占比（只在回合内有 A、B）；只看 A 或 B 时热度图也只算这个人
-  st.person = null;
+  st.person = null; st.pair = null;
   if (hasNearTracks()) {
     st.person = {};
     if (tv.who !== 'all') grid.fill(0);
@@ -91,6 +91,17 @@ function computeHeat() {
       }
       st.person[n] = z;
     }
+    // 两人相对位置：A、B 在同一采样时刻都有点才算
+    const pr = { n: 0, fb: 0, lr: 0, diag: 0, dist: 0, aFront: 0 };
+    for (const r of nearRallies()) {
+      const B = new Map((r.B || []).map(p => [p[0], p]));
+      for (const a of r.A || []) {
+        const b = B.get(a[0]); if (!b || !keep(a[0])) continue;
+        const sh = pairShape(a, b);
+        pr.n++; pr[sh.kind]++; pr.dist += sh.dist; if (sh.kind === 'fb' && sh.front === 'A') pr.aFront++;
+      }
+    }
+    st.pair = pr;
   }
   const nz = [...grid].filter(v => v > 0).sort((a, b) => a - b);
   tv.gridMax = nz.length ? Math.max(nz[Math.floor(nz.length * 0.98)], d.dt) : 1;
@@ -134,6 +145,16 @@ function sampleIndex(t) {           // 最后一个 <= t 的采样
   return lo;
 }
 
+// 两人相对位置：连线和网的夹角 ≥ 60° 算前后站位（进攻），≤ 30° 算左右站位（防守），中间算斜线（轮转过渡）
+const PAIR = { fb: '前后站位', lr: '左右站位', diag: '斜线' };
+function pairShape(a, b) {
+  const dx = Math.abs(a[1] - b[1]), dy = Math.abs(a[2] - b[2]);
+  const ang = Math.atan2(dy, dx) * 180 / Math.PI;           // 0° = 和网平行（并排），90° = 垂直于网（一前一后）
+  const kind = ang >= 60 ? 'fb' : ang <= 30 ? 'lr' : 'diag';
+  const front = a[2] > b[2] ? 'A' : 'B';                    // y 越大越靠网
+  return { dx, dy, dist: Math.hypot(dx, dy), ang, kind, front };
+}
+
 function dot(g, x, y, color, label) {      // 当前位置：实心点 + 描边（叠在蓝色热度图上用白圈，否则近端蓝点会淹没），可带字母
   const [cx, cy] = px(x, y);
   g.beginPath(); g.arc(cx, cy, 6, 0, Math.PI * 2);
@@ -170,7 +191,21 @@ function drawFrame(t = state.time) {
     const mine = ['A', 'B'].some(n => ab[n] && Math.abs(ab[n][1] - x) < 0.02 && Math.abs(ab[n][2] - y) < 0.02);
     if (!mine) { const [cx, cy] = px(x, y); g.beginPath(); g.arc(cx, cy, 4, 0, Math.PI * 2); g.lineWidth = 1.5; g.strokeStyle = '#9aa0aa'; g.stroke(); nOther++; }
   }
+  let shape = null;
+  if (useAB && ab.A && ab.B) {                 // A、B 连线，中间标距离
+    shape = pairShape(ab.A, ab.B);
+    const [ax, ay] = px(ab.A[1], ab.A[2]), [bx, by] = px(ab.B[1], ab.B[2]);
+    g.strokeStyle = '#ffffff'; g.globalAlpha = 0.85; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke(); g.globalAlpha = 1;
+    const label = `${shape.dist.toFixed(1)} 米`;
+    g.font = '11px sans-serif'; g.lineWidth = 3; g.strokeStyle = C.surface;
+    g.strokeText(label, (ax + bx) / 2 + 6, (ay + by) / 2 - 4); g.fillStyle = '#fff'; g.fillText(label, (ax + bx) / 2 + 6, (ay + by) / 2 - 4);
+  }
   if (useAB) for (const n of ['A', 'B']) if (ab[n]) dot(g, ab[n][1], ab[n][2], NEAR_COLORS[n], n);
+  const pairEl = tv.body.querySelector('#tvPair');
+  if (pairEl) pairEl.innerHTML = shape
+    ? `<b>${PAIR[shape.kind]}</b>${shape.kind === 'fb' ? `（${shape.front} 在前）` : ''} · 相距 ${shape.dist.toFixed(1)} 米 · 前后差 ${shape.dy.toFixed(1)} 米 · 左右差 ${shape.dx.toFixed(1)} 米 · 连线和网夹角 ${shape.ang.toFixed(0)}°`
+    : (useAB ? '此刻 A、B 没有同时检出' : '回合外不分 A、B');
   if (info) info.textContent = `${fmt.mmss(t, 1)} · 近端 ${nNear} 人${useAB ? `（A ${ab.A ? '✓' : '—'} B ${ab.B ? '✓' : '—'}${nOther ? `，${nOther} 个未分配` : ''}）` : ''} · 远端 ${nFar} 人`;
 }
 
@@ -184,11 +219,15 @@ function statsHtml() {
       <tr><td>近端正好 2 人</td><td>${s.two}/${s.samples}（${pct(s.two, s.samples)}）</td></tr>
       <tr><td>近端前 / 中 / 后场</td><td>${pct(z.front, n)} / ${pct(z.mid, n)} / ${pct(z.back, n)}</td></tr>
       <tr><td>近端左 / 右半边</td><td>${pct(z.left, n)} / ${pct(z.right, n)}</td></tr>
+      ${s.pair?.n ? `
+      <tr><td>两人站位</td><td>前后 ${pct(s.pair.fb, s.pair.n)} · 左右 ${pct(s.pair.lr, s.pair.n)} · 斜线 ${pct(s.pair.diag, s.pair.n)}（${s.pair.n} 个 A、B 都在的时刻）</td></tr>
+      <tr><td>平均相距</td><td>${(s.pair.dist / s.pair.n).toFixed(1)} 米</td></tr>
+      <tr><td>前后站位时谁在前</td><td>A ${pct(s.pair.aFront, s.pair.fb)} · B ${pct(s.pair.fb - s.pair.aFront, s.pair.fb)}</td></tr>` : ''}
       ${s.person ? ['A', 'B'].map(k => { const q = s.person[k]; return `
       <tr><td><i class="dotc" style="background:${NEAR_COLORS[k]}"></i>${k} 前 / 中 / 后</td><td>${pct(q.front, q.n)} / ${pct(q.mid, q.n)} / ${pct(q.back, q.n)}（${q.n} 个点）</td></tr>
       <tr><td><i class="dotc" style="background:${NEAR_COLORS[k]}"></i>${k} 左 / 右</td><td>${pct(q.left, q.n)} / ${pct(q.right, q.n)}</td></tr>`; }).join('') : ''}
     </table>
-    <div class="dim small" style="margin-top:4px">前中后场按近端半场三等分（每段约 2.23 米）；百分比的分母是近端的脚点数 ${n}（每个采样时刻每人算一个），只用模型检出，没有插值或人工标注。</div>`;
+    <div class="dim small" style="margin-top:4px">两人站位按 A、B 连线和网的夹角分：≥ 60° 前后、≤ 30° 左右、中间算斜线。前中后场按近端半场三等分（每段约 2.23 米）；百分比的分母是近端的脚点数 ${n}（每个采样时刻每人算一个），只用模型检出，没有插值或人工标注。</div>`;
 }
 
 function legendHtml() {
@@ -256,6 +295,7 @@ export default {
       <div id="tvLegend"></div>
       <div class="tv-wrap"><canvas id="tvCanvas"></canvas><div id="tvTip" class="tv-tip"></div></div>
       <div id="tvNow" class="small mono" style="margin:4px 0"></div>
+      <div id="tvPair" class="small" style="margin:2px 0 4px"></div>
       <h4>站位统计（${FILTERS[tv.filter]}）</h4><div id="tvStats"></div>
       <div class="dim small" style="margin-top:8px">${hasNearTracks() ? '近端 A、B 只在一分之内区分（A 是这一分出现最多的人），跨分还没对应到同一个人；回合外不分 A、B。' : '还没区分是谁，按网的哪一侧分近端 / 远端。'}远端人小、容易被挡，位置误差比近端大，只作参考。</div>`;
     tv.canvas = el.querySelector('#tvCanvas');

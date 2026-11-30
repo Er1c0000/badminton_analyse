@@ -82,7 +82,8 @@ kbd { background: #2b2f38; border: 1px solid var(--line); border-radius: 3px; pa
 #status { margin-left: auto; }
 
 /* 站位视图 */
-.tv-controls { display: flex; gap: 12px; align-items: center; margin-bottom: 6px; }
+.tv-controls { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
+.tv-controls label { white-space: nowrap; }
 .tv-legend { display: flex; gap: 14px; font-size: 12px; margin: 4px 0; }
 .tv-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
 .tv-ramp { display: flex; gap: 6px; align-items: center; margin: 2px 0 6px; }

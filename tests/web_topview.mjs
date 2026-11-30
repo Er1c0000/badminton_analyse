@@ -29,7 +29,10 @@ try {
   const legend = await t.js(`document.getElementById('tvLegend').textContent`);
   const nB = await count('Math.abs(d[i]-0x19) < 12 && Math.abs(d[i+1]-0x9e) < 12 && Math.abs(d[i+2]-0x70) < 12');
   t.check('有近端身份数据时，近端分成 A、B 两色并标字母', legend.includes('近端 A') && /A ✓ B ✓/.test(now) && nB > 50, `图例：${legend.trim().replace(/\s+/g, ' ')}；B 色像素 ${nB}`);
+  const pair = await t.js(`document.getElementById('tvPair').textContent`);
+  t.check('A、B 连线：实时显示站位类型、距离、前后差和左右差', /(前后站位|左右站位|斜线).*相距 [\d.]+ 米.*前后差.*左右差/.test(pair), pair);
   const statsAll = await t.js(`document.getElementById('tvStats').textContent`);
+  t.check('统计里有两人站位占比和平均相距', /两人站位前后 \d+%.*左右 \d+%.*斜线 \d+%/.test(statsAll.replace(/\s+/g, '')) || /两人站位/.test(statsAll) && /平均相距/.test(statsAll), (statsAll.match(/两人站位[^米]*米/) || [''])[0].replace(/\s+/g, ' '));
   t.check('站位统计有分母', /\d+\/\d+/.test(statsAll) && statsAll.includes('前 / 中 / 后场'), statsAll.replace(/\s+/g, ' ').slice(0, 120));
   await t.shot('topview');
 
