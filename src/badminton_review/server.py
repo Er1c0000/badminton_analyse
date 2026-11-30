@@ -15,7 +15,8 @@ GET  /api/<编号>/court               场地模型、已保存的标定（投�
 GET  /api/<编号>/frames/persons      叠加层用：各采样时刻的人框和脚点
 GET  /api/<编号>/frames/shuttle      叠加层用：每帧的球位置（检出 / 插值 / 缺失）
 GET  /api/<编号>/frames/court        俯视站位用：各采样时刻主场内的人脚点（球场坐标，米）
-GET  /api/<编号>/near_tracks         近端两人每一分的轨迹 A、B（identity 命令生成）
+GET  /api/<编号>/near_tracks         近端两人每一分的轨迹 A、B、分局、两人相对位置（identity 命令生成）
+GET  /api/<编号>/stats?filter=&t=    站位分析：三张热度图（所有人 / A / B）、分区占比、两人站位统计（analysis.py）
 POST /api/<编号>/games               {action: split|join|swap, t}：修正分局 / 对调 A、B，存到 labels/<编号>_games.json
 POST /api/<编号>/court               {from_s, points, dry_run}：拟合并保存场地标定到 configs/<编号>_court.json
 """
@@ -148,6 +149,29 @@ def _frame_data(vid: str, kind: str) -> dict:
     return data
 
 
+_TRACKS_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+def _near_tracks(vid: str) -> dict | None:
+    """近端 A、B 轨迹和分局（outputs/<编号>/near_tracks.json），每一分加上两人相对位置的逐时刻结果 pair。
+    分段或分局修正变了先重算（约 3 秒）。没有数据返回 None。"""
+    from .analysis import pair_series
+    from .identity import build_tracks, tracks_stale
+    if tracks_stale(vid):
+        build_tracks(vid)
+    path = OUTPUTS_DIR / vid / "near_tracks.json"
+    if not path.exists():
+        return None
+    mt = path.stat().st_mtime
+    if vid in _TRACKS_CACHE and _TRACKS_CACHE[vid][0] == mt:
+        return _TRACKS_CACHE[vid][1]
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for r in data.get("rallies", []):
+        r["pair"] = pair_series(r)
+    _TRACKS_CACHE[vid] = (mt, data)
+    return data
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "badminton-review/1"
 
@@ -252,14 +276,19 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError as exc:
                 return self._error(404, str(exc))
         if m := re.fullmatch(rf"/api/{ID_RE}/near_tracks", p):
-            vid = m.group(1)
-            path = OUTPUTS_DIR / vid / "near_tracks.json"
-            from .identity import build_tracks, tracks_stale
-            if tracks_stale(vid):      # 分段或分局修正变了（比如在工作台里保存了修正）：重算，约 3 秒
-                build_tracks(vid)
-            if not path.exists():
+            data = _near_tracks(m.group(1))
+            if data is None:
                 return self._error(404, f"还没有近端身份数据，先运行 .\\run.bat identity {m.group(1)}")
-            return self._file(path)
+            return self._json(data)
+        if m := re.fullmatch(rf"/api/{ID_RE}/stats", p):
+            from .analysis import stats
+            vid, q = m.group(1), parse_qs(urlparse(self.path).query)
+            flt = (q.get("filter") or ["rally"])[0]
+            t = float(q["t"][0]) if q.get("t") and q["t"][0] not in ("", "null") else None
+            try:
+                return self._json(stats(vid, flt, t, _frame_data(vid, "court"), _near_tracks(vid)))
+            except (FileNotFoundError, ValueError) as exc:
+                return self._error(404 if isinstance(exc, FileNotFoundError) else 400, str(exc))
         if m := re.fullmatch(rf"/api/{ID_RE}/data/([A-Za-z0-9_]+)", p):
             path = OUTPUTS_DIR / m.group(1) / "web" / f"{m.group(2)}.json"
             if not path.exists():

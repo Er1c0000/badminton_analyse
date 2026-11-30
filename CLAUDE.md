@@ -43,6 +43,7 @@ working/       临时文件、日志、探索图，可以随时删
 validation/    第三方基线
 ```
 
+- **分析逻辑放后端**：热度图、筛选、统计、站位判断、分局等所有分析数字都在 `src/badminton_review/` 里算（如 `analysis.py`），通过接口给前端；前端只负责显示和交互（画图、按播放时间查这一帧的位置）。新加分析功能也照此。接口的输入输出写在 `docs/frontend.md` 的“后端接口”一节，改接口时同步更新。目的是以后换 React 前端时只重写显示层。
 - Python 环境暂时复用 `validation/Badminton-Tracker/.venv`，它已经装好 ultralytics、PyAV、numpy、scipy；需要 `PYTHONPATH=src`。依赖变多以后再建项目自己的 venv。
 
 - 视频编号就是文件名的第一段，比如 `doubles02`。命名规则和素材清单见 `videos/README.md`，新增素材时要同步登记，包括原文件名和 SHA256。

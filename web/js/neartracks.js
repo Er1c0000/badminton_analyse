@@ -40,6 +40,12 @@ export function nearAt(t, trailS = 0) {
     for (let j = k; j >= 0 && pts[j][0] > t - trailS; j--) trail.push(pts[j]);
     out[n + 'trail'] = trail;
   }
+  // 两人相对位置（后端算好的，见 analysis.py）：[t, 类型 fb/lr/diag, 距离, 前后差, 左右差, 夹角, 谁在前]
+  out.pair = null;
+  if (out.A && out.B && out.A[0] === out.B[0] && r.pair) {
+    const P = r.pair; let lo = 0, hi = P.length - 1;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (Math.abs(P[m][0] - out.A[0]) < 1e-6) { out.pair = P[m]; break; } if (P[m][0] < out.A[0]) lo = m + 1; else hi = m - 1; }
+  }
   return out;
 }
 

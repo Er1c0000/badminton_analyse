@@ -21,6 +21,9 @@ try {
   const seg = await t.js(`(async () => { const r = await fetch('/api/doubles03/segments').then(r => r.json()); const s = r.segments.filter(s => !s.deleted)[19]; return [s.start_s, s.end_s]; })()`);
   const mid = (seg[0] + seg[1]) / 2;
   await t.js(`(() => { const v = document.getElementById('video'); v.pause(); v.currentTime = ${mid}; })()`); await sleep(1200);
+  const defFilter = await t.js(`document.getElementById('tvFilter').value`);
+  t.check('有近端身份数据时，默认筛选是“当前这一局”', defFilter === 'game', defFilter);
+  await t.js(`(() => { const s = document.getElementById('tvFilter'); s.value = 'rally'; s.dispatchEvent(new Event('change')); })()`); await sleep(800);
   const heat = await count(HEAT), near = await count(NEAR), far = await count(FAR);
   t.check('热度图画出来了', heat > 3000, `蓝色格子像素 ${heat}`);
   t.check('当前时刻的近端、远端点画出来了', near > 50 && far > 50, `近端色像素 ${near}，远端色像素 ${far}`);
@@ -50,6 +53,10 @@ try {
   const st = await t.js(`document.getElementById('tvStats').textContent`);
   t.check('筛选“当前这一局”、只看近端 A', nGame > nCur && nGame < nRally && /A 前 \/ 中 \/ 后/.test(st), `这一局 ${nGame} 个采样时刻；${(st.match(/A 前[^）]*）/) || [''])[0]}`);
   await t.shot('topview_game_A');
+  await t.js(`(() => { const w = document.getElementById('tvWho'); w.value = 'both'; w.dispatchEvent(new Event('change')); })()`); await sleep(500);
+  const leg2 = await t.js(`document.getElementById('tvLegend').textContent`);
+  t.check('A、B 两色热度图：图例有 A、B 两条色阶', /A\s*≥[\d.]+ 秒\/格[\s\S]*B\s*≥[\d.]+ 秒\/格/.test(leg2), leg2.replace(/\s+/g, ' ').trim());
+  await t.shot('topview_game_both');
   await t.js(`(() => { const s = document.getElementById('tvFilter'); s.value = 'cur'; s.dispatchEvent(new Event('change')); const w = document.getElementById('tvWho'); w.value = 'all'; w.dispatchEvent(new Event('change')); })()`); await sleep(300);
 
   // 关掉热度图：蓝色格子消失，只剩点

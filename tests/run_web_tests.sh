@@ -32,6 +32,10 @@ export PYTHONPATH=src
 validation/Badminton-Tracker/.venv/Scripts/python.exe -m badminton_review web --no-browser --port "$PORT" > working/test/web.log 2>&1 &
 for i in $(seq 1 30); do curl -s -o /dev/null "localhost:$PORT/" && break; sleep 0.5; done
 
+if [ -z "${ONLY:-}" ]; then   # 先跑后端分析的 Python 检查（只读）
+  echo "== test_analysis"
+  PYTHONIOENCODING=utf-8 validation/Badminton-Tracker/.venv/Scripts/python.exe tests/test_analysis.py | grep -E "^FAIL|全部通过|失败" | sed 's/^/   /'
+fi
 for t in ${ONLY:-web_w1 web_roi_review web_split_merge web_camera_roi web_calibrate web_layers web_topview web_games}; do
   restore
   rm -f labels/doubles02_segments.json configs/doubles02_court.json   # 每个测试从“doubles02 没有人工标注、没有场地标定”的状态开始

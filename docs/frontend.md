@@ -184,16 +184,73 @@ src/badminton_review/
 
 ## 后端接口
 
-| 接口 | 作用 |
-| --- | --- |
-| `GET /` | 工作台页面 |
-| `GET /api/videos` | 可用视频列表，以及每个视频有哪些数据 |
-| `GET /api/<编号>/data/<名字>.json` | 读取 `outputs/<编号>/web/` 下的数据包 |
-| `GET /api/<编号>/segments` | 当前用的切片（有人工修正就用人工的） |
-| `POST /api/<编号>/segments` | 保存人工修正到 `labels/` |
-| `GET /videos/raw/<文件>` | 原片，支持 Range 请求 |
+**分工**：所有分析数字（热度图、筛选、分区占比、两人站位判断、分局等）都在后端算，前端只负责显示和交互（画图、按播放时间查这一帧的位置）。以后换 React 前端，只要照下面的接口取数据、画出来，不用迁移任何分析逻辑。改接口时同步更新这一节。
 
-服务只监听 `127.0.0.1`，不对局域网开放。
+服务只监听 `127.0.0.1`。实现在 `src/badminton_review/server.py`，分析在 `analysis.py`、`identity.py`、`positions.py`。出错时返回 `{"error": "说明"}` 和 4xx 状态码。
+
+时间一律是原片秒数；像素坐标以原片分辨率为准、原点左上；球场坐标是米（x 0–6.10 从近端看左边线为 0，y 0–13.40 近端底线为 0，网在 y = 6.70）。
+
+### 通用
+
+| 接口 | 输入 | 输出 |
+| --- | --- | --- |
+| `GET /` | | 工作台页面 |
+| `GET /static/<路径>` | | `web/` 下的静态文件 |
+| `GET /media/<编号>` | 支持 Range | 原片 |
+| `GET /api/version` | | `{code, web, can_restart}`：后端、前端文件的版本号，用来提示“重启后端 / 刷新页面” |
+| `POST /api/restart` | | 托管模式下重启后端 |
+| `GET /api/videos` | | `[{id, file, duration_s, has: {segments_auto, segments_manual, persons, persons_far, shuttle, court, near_tracks, signals, roi, web_data}}]` |
+
+### 片段（每一分的起止）
+
+| 接口 | 输入 | 输出 |
+| --- | --- | --- |
+| `GET /api/<编号>/segments` | `?source=final|auto|manual`（默认 final：“已核对到”之前用人工的，之后用自动的，人工改过的段保留） | `{video_id, duration_s, segments: [{id, start_s, end_s, source: auto|manual, deleted?, hits?, short_rally?}], reviewed_until, sources}` |
+| `POST /api/<编号>/segments` | 同上的 JSON（整份） | `{saved: "labels/<编号>_segments.json"}` |
+
+### 选区和场地标定
+
+| 接口 | 输入 | 输出 |
+| --- | --- | --- |
+| `GET /api/<编号>/roi` | | `{polygon_px, camera_rois?: [{from_s, polygon_px}], far_crop_px?, air_polygon_px?, camera}` |
+| `POST /api/<编号>/roi` | `{polygon_px, from_s?}`（from_s：只改这个机位段） | `{saved}` |
+| `GET /api/<编号>/court` | | `{keypoints: {id: {m: [x, y], label}}, segments: [{from_s, points: {id: [px, py]}, H, error_px, lines: {线名: [[px, py]...]}, roi}], camera: {segments, unstable}}` |
+| `POST /api/<编号>/court` | `{from_s, points: {id: [px, py]}, dry_run}`（至少 4 点） | 拟合结果：`H`、每点误差 `error_px`、投到画面上的场地线 `lines`、自动选区 `roi`；dry_run 为 false 时存到 `configs/<编号>_court.json` |
+
+### 逐帧数据（叠加层、俯视回放用）
+
+| 接口 | 输出 |
+| --- | --- |
+| `GET /api/<编号>/frames/persons` | `{t: [采样时刻...], p: [[[x1, y1, x2, y2, conf, foot_x, foot_y, far], ...], ...]}`，每秒 10 个采样，像素坐标；far=1 是远端放大检测的框 |
+| `GET /api/<编号>/frames/shuttle` | `{fps, t0, x: [...], y: [...], s: "dim..."}`，每帧一个，s 的每个字符：d 模型检出、i 插值补点、m 缺失 |
+| `GET /api/<编号>/frames/court` | `{dt, t: [...], p: [[[x_m, y_m], ...], ...]}`：每个采样时刻主场内所有人的脚点（米），筛选规则和切割一致 |
+
+### 近端两人身份（A、B）和分局
+
+| 接口 | 输入 | 输出 |
+| --- | --- | --- |
+| `GET /api/<编号>/near_tracks` | | `{corrections, games: [{game, start_s, end_s, rallies: [下标...]}], rallies: [每一分]}`。每一分：`{start_s, end_s, game, A: [点...], B: [点...], app, dropped, pair, game_uncertain?, game_manual?, swapped?}`。点：`[t, x_m, y_m, 被挡, 框序号, x1, y1, x2, y2]`。`pair`：A、B 同时有点的每个时刻 `[t, 类型 fb/lr/diag, 距离, 前后差, 左右差, 夹角°, 谁在前 A/B]`。分段或修正变了会先自动重算（约 3 秒） |
+| `POST /api/<编号>/games` | `{action: split|join|swap, t: 那一分的起点}`；同样的操作再发一次就撤销 | `{saved: "labels/<编号>_games.json", undone}`，并已重算 |
+
+同一局里 A、B 指同一个人；衣服变了就是新的一局。
+
+### 站位分析
+
+`GET /api/<编号>/stats?filter=<筛选>&t=<秒>`
+
+- `filter`：`all` 全部时间 / `rally` 仅回合内 / `idle` 仅空闲 / `game` t 所在的那一局 / `cur` t 所在的那一分。`game`、`cur` 必须带 `t`。按**已保存**的分段算。
+- 输出：
+
+| 字段 | 内容 |
+| --- | --- |
+| `grid` | `{x0, y0, cell, nx, ny}`：热度图网格，格子 `cell` 米 |
+| `heat` | `{all, A, B}`：三张热度图，每张 `nx*ny` 个数（按行排，第 gy 行第 gx 列在 `gy*nx+gx`，格子左下角是 `(x0+gx*cell, y0+gy*cell)`），值是停留秒数。all = 主场内所有人（含远端），A、B = 近端两人 |
+| `heat_max` | `{all, A, B}`：建议的色阶上限（非零格子的 98 百分位） |
+| `samples`、`two`、`near` | 采样时刻数、近端正好 2 人的时刻数、近端脚点数 |
+| `zones` | 近端脚点在 `back / mid / front`（近端半场三等分）和 `left / right` 的个数 |
+| `person` | `{A: {n, back, mid, front, left, right}, B: {...}}`（没有近端身份数据时为 null） |
+| `pair` | `{n, fb, lr, diag, dist_mean, dist_sum, a_front}`：A、B 都在的时刻数、三种站位各几个时刻、平均相距（米）、前后站位时 A 在前的时刻数 |
+| `rules` | 判断规则：`pair_fb_deg`（≥ 这个夹角算前后站位）、`pair_lr_deg`（≤ 算左右站位）、分区说明 |
 
 ## 分步实现与验收
 
@@ -225,6 +282,7 @@ src/badminton_review/
 - [x] W2 叠加层（2026-11-30）：主场选区、场地线（标定）、人框 / 脚点、球。数据由后端 `/api/<编号>/frames/persons|shuttle` 从 CSV 现转 JSON 并缓存，没有单独的 build-web 步骤。测试 `web_layers.mjs` 4/4。
 - [ ] W3 热度图和统计
   - [x] 俯视站位和热度图（2026-11-30）：“站位”视图，直接做了球场坐标版（场地已标定），跳过画面坐标版。筛选全部 / 仅回合内 / 仅空闲 / 当前这一分；悬停看格子停留时间；近端分区占比。配色：点用分类色第 1、2 位（近端蓝 `#3987e5`、远端橙 `#d95926`，深色背景上校验通过），热度用单一蓝色色阶。测试 `web_topview.mjs` 9/9。
+  - [x] 分析逻辑挪到后端（2026-11-30）：`/api/<编号>/stats`；“A、B 两色”热度图；接口文档见上面“后端接口”。
   - [ ] 统计视图
 - [ ] W4 信号
 - [ ] W5 球轨迹和骨架

@@ -1,23 +1,22 @@
-// 站位视图：俯视球场上和视频同步回放场上的人（近端蓝、远端橙，带 2 秒尾迹），可以叠加站位热度图。
-// 数据来自 /api/<编号>/frames/court：每 0.1 秒一组主场内人的脚点，已换算成球场坐标（米）。
-// 还不区分是谁（阶段 3 做），按脚点在网的哪一侧分近端 / 远端。
+// 站位视图：俯视球场上和视频同步回放场上的人（近端 A 蓝、B 青绿，远端橙，带 2 秒尾迹），叠加站位热度图和统计。
+// 只负责显示：热度图、筛选、分区占比、两人相对位置都由后端算（/api/<编号>/stats，analysis.py）。
+// 回放用的逐帧位置：/api/<编号>/frames/court（所有人，米）和 /api/<编号>/near_tracks（近端 A、B 和逐时刻的两人站位）。
 import { state, on, fmt } from '../state.js';
 import { segs } from '../segments.js';
-import { loadNearTracks, hasNearTracks, nearAt, NEAR_COLORS, gameAt, nearRallies } from '../neartracks.js';
+import { loadNearTracks, hasNearTracks, nearAt, NEAR_COLORS } from '../neartracks.js';
 
 const W = 6.10, L = 13.40, NET = 6.70, SINGLES = 0.46, SHORT = 1.98, LONG_D = 0.76;
-const X0 = -0.8, X1 = W + 0.8, Y0 = -0.3, Y1 = L + 1.5;     // 和自动主场选区的外扩余量一致
-const CELL = 0.25;                                          // 热度图格子 0.25 米
-const NX = Math.round((X1 - X0) / CELL), NY = Math.round((Y1 - Y0) / CELL);
+const X0 = -0.8, X1 = W + 0.8, Y0 = -0.3, Y1 = L + 1.5;     // 画布范围，和后端热度图网格一致
 const TRAIL_S = 2;
 const C = { near: '#3987e5', far: '#d95926', surface: '#1f2229', line: '#8a8f98', net: '#c9ccd2', text: '#c9ccd2' };
-// 单一蓝色色阶（dataviz 参考色板 blue 700→100）：深色背景上数值越小越接近背景，越大越亮
+// “所有人”用单一蓝色色阶（dataviz 参考色板 blue 700→100）：深色背景上数值越小越接近背景，越大越亮
 const RAMP = ['#0d366b', '#104281', '#184f95', '#1c5cab', '#256abf', '#2a78d6', '#3987e5', '#5598e7', '#6da7ec', '#86b6ef', '#9ec5f4', '#b7d3f6', '#cde2fb'];
 const FILTERS = { all: '全部时间', rally: '仅回合内', idle: '仅空闲', game: '当前这一局', cur: '当前这一分' };
-const WHO = { all: '所有人', A: '只看近端 A', B: '只看近端 B' };
+const WHO = { both: 'A、B 两色', A: '只看近端 A', B: '只看近端 B', all: '所有人（含远端）' };
+const PAIR = { fb: '前后站位', lr: '左右站位', diag: '斜线' };
 
 const tv = { vid: null, data: null, loading: null, error: null, body: null, canvas: null, bg: null, k: 1,
-             heat: true, filter: 'rally', who: 'all', grid: null, gridMax: 1, stats: null };
+             heat: true, filter: null, who: 'both', stats: null, req: 0 };   // filter 默认：有近端身份时“当前这一局”（A、B 只在一局之内指同一个人），否则“仅回合内”
 
 const half = y => (y < NET ? 'near' : 'far');
 
@@ -33,97 +32,61 @@ async function ensureData(id) {
   return tv.loading;
 }
 
-// ---------- 筛选：哪些采样时刻算进热度图 ----------
-function intervals() {
-  const live = segs.list.filter(s => !s.deleted).map(s => [s.start_s, s.end_s]).sort((a, b) => a[0] - b[0]);
-  if (tv.filter === 'cur') { const s = segs.list[segs.cur]; return s && !s.deleted ? [[s.start_s, s.end_s]] : []; }
-  if (tv.filter === 'game') {      // 当前这一局：近端身份数据里和当前这一分同一局的所有分
-    const s = segs.list[segs.cur] || null;
-    const g = gameAt(s ? (s.start_s + s.end_s) / 2 : state.time); if (!g) return [];
-    return g.game.rallies.map(i => nearRallies()[i]).map(r => [r.start_s, r.end_s]);
-  }
-  return live;
+// ---------- 统计：后端算 ----------
+const whoNow = () => (hasNearTracks() ? tv.who : 'all');
+function refT() {            // “当前这一分 / 这一局”以当前选中的那一分为准，没有就用播放时间
+  const s = segs.list[segs.cur];
+  return s && !s.deleted ? (s.start_s + s.end_s) / 2 : state.time;
 }
-function selector() {
-  if (tv.filter === 'all') return () => true;
-  const iv = intervals();
-  const inside = t => { let lo = 0, hi = iv.length - 1;            // 二分找 t 所在的回合
-    while (lo <= hi) { const m = (lo + hi) >> 1; if (iv[m][1] < t) lo = m + 1; else if (iv[m][0] > t) hi = m - 1; else return true; }
-    return false; };
-  return tv.filter === 'idle' ? t => !inside(t) : inside;
-}
-
-function computeHeat() {
-  const d = tv.data; if (!d) return;
-  const grid = new Float32Array(NX * NY);
-  const keep = selector();
-  const st = { samples: 0, two: 0, near: 0, zones: { back: 0, mid: 0, front: 0, left: 0, right: 0 } };
-  for (let i = 0; i < d.t.length; i++) {
-    if (!keep(d.t[i])) continue;
-    st.samples++;
-    let nNear = 0;
-    for (const [x, y] of d.p[i]) {
-      const gx = Math.floor((x - X0) / CELL), gy = Math.floor((y - Y0) / CELL);
-      if (gx >= 0 && gx < NX && gy >= 0 && gy < NY) grid[gy * NX + gx] += d.dt;
-      if (half(y) === 'near') {
-        nNear++; st.near++;
-        st.zones[y < NET / 3 ? 'back' : y < NET * 2 / 3 ? 'mid' : 'front']++;
-        st.zones[x < W / 2 ? 'left' : 'right']++;
-      }
-    }
-    if (nNear === 2) st.two++;
-  }
-  // 色阶上限取非零格子的 98 百分位，避免几个久站的格子（比如发球位）把其余格子都压暗
-  // 近端 A、B 各自的分区占比（只在回合内有 A、B）；只看 A 或 B 时热度图也只算这个人
-  st.person = null; st.pair = null;
-  if (hasNearTracks()) {
-    st.person = {};
-    if (tv.who !== 'all') grid.fill(0);
-    for (const n of ['A', 'B']) {
-      const z = { n: 0, back: 0, mid: 0, front: 0, left: 0, right: 0 };
-      for (const r of nearRallies()) for (const [t, x, y] of r[n] || []) {
-        if (!keep(t)) continue;
-        z.n++; z[y < NET / 3 ? 'back' : y < NET * 2 / 3 ? 'mid' : 'front']++; z[x < W / 2 ? 'left' : 'right']++;
-        if (tv.who === n) {
-          const gx = Math.floor((x - X0) / CELL), gy = Math.floor((y - Y0) / CELL);
-          if (gx >= 0 && gx < NX && gy >= 0 && gy < NY) grid[gy * NX + gx] += d.dt;
-        }
-      }
-      st.person[n] = z;
-    }
-    // 两人相对位置：A、B 在同一采样时刻都有点才算
-    const pr = { n: 0, fb: 0, lr: 0, diag: 0, dist: 0, aFront: 0 };
-    for (const r of nearRallies()) {
-      const B = new Map((r.B || []).map(p => [p[0], p]));
-      for (const a of r.A || []) {
-        const b = B.get(a[0]); if (!b || !keep(a[0])) continue;
-        const sh = pairShape(a, b);
-        pr.n++; pr[sh.kind]++; pr.dist += sh.dist; if (sh.kind === 'fb' && sh.front === 'A') pr.aFront++;
-      }
-    }
-    st.pair = pr;
-  }
-  const nz = [...grid].filter(v => v > 0).sort((a, b) => a - b);
-  tv.gridMax = nz.length ? Math.max(nz[Math.floor(nz.length * 0.98)], d.dt) : 1;
-  tv.grid = grid; tv.stats = st;
+async function fetchStats() {
+  const id = tv.vid, req = ++tv.req;
+  const q = new URLSearchParams({ filter: tv.filter });
+  if (tv.filter === 'cur' || tv.filter === 'game') q.set('t', refT().toFixed(2));
+  const r = await fetch(`/api/${id}/stats?${q}`, { cache: 'no-store' });
+  const j = await r.json();
+  if (req !== tv.req) return false;          // 期间又换了筛选：丢掉旧结果
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  tv.stats = j;
+  return true;
 }
 
 // ---------- 画图 ----------
 const px = (x, y) => [(x - X0) * tv.k, (Y1 - y) * tv.k];       // 近端在下、远端在上，从近端看左边 x=0 在左
-function rampColor(v) { const f = Math.min(1, v / tv.gridMax); return RAMP[Math.min(RAMP.length - 1, Math.floor(f * RAMP.length))]; }
+const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+function rampColor(v, max) { const f = Math.min(1, v / max); return RAMP[Math.min(RAMP.length - 1, Math.floor(f * RAMP.length))]; }
+
+// 一个人的热度：自己的颜色，停留越久越不透明。A、B 两色模式下两层用“相加”混合，两人都常站的地方颜色叠加变亮
+function drawPerson(g, n, s) {
+  const st = tv.stats, G = st.grid, heat = st.heat[n], max = st.heat_max[n], [r, gg, b] = hexRgb(NEAR_COLORS[n]);
+  for (let gy = 0; gy < G.ny; gy++) for (let gx = 0; gx < G.nx; gx++) {
+    const v = heat[gy * G.nx + gx]; if (!v) continue;
+    const f = Math.min(1, v / max);
+    if (f < 0.03) continue;                   // 只停过一两下的格子不画，免得整片发灰
+    g.fillStyle = `rgba(${r},${gg},${b},${(0.7 * Math.sqrt(f)).toFixed(3)})`;
+    const [x, y] = px(G.x0 + gx * G.cell, G.y0 + (gy + 1) * G.cell);
+    g.fillRect(x, y, s + 0.5, s + 0.5);
+  }
+}
 
 function drawBackground() {
   const cw = tv.canvas.width, ch = tv.canvas.height;
   const bg = tv.bg = document.createElement('canvas'); bg.width = cw; bg.height = ch;
   const g = bg.getContext('2d');
   g.fillStyle = C.surface; g.fillRect(0, 0, cw, ch);
-  if (tv.heat && tv.grid) {
-    const s = CELL * tv.k;
-    for (let gy = 0; gy < NY; gy++) for (let gx = 0; gx < NX; gx++) {
-      const v = tv.grid[gy * NX + gx]; if (!v) continue;
-      g.fillStyle = rampColor(v);
-      const [x, y] = px(X0 + gx * CELL, Y0 + (gy + 1) * CELL);
-      g.fillRect(x, y, s + 0.5, s + 0.5);
+  if (tv.heat && tv.stats) {
+    const G = tv.stats.grid, s = G.cell * tv.k, who = whoNow();
+    if (who === 'all') {
+      const heat = tv.stats.heat.all, max = tv.stats.heat_max.all;
+      for (let gy = 0; gy < G.ny; gy++) for (let gx = 0; gx < G.nx; gx++) {
+        const v = heat[gy * G.nx + gx]; if (!v) continue;
+        g.fillStyle = rampColor(v, max);
+        const [x, y] = px(G.x0 + gx * G.cell, G.y0 + (gy + 1) * G.cell);
+        g.fillRect(x, y, s + 0.5, s + 0.5);
+      }
+    } else {
+      g.globalCompositeOperation = 'lighter';
+      for (const n of who === 'both' ? ['A', 'B'] : [who]) drawPerson(g, n, s);
+      g.globalCompositeOperation = 'source-over';
     }
   }
   g.strokeStyle = C.line; g.lineWidth = 1;
@@ -143,16 +106,6 @@ function sampleIndex(t) {           // 最后一个 <= t 的采样
   if (!T.length || t < T[0]) return -1;
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (T[m] <= t) lo = m; else hi = m - 1; }
   return lo;
-}
-
-// 两人相对位置：连线和网的夹角 ≥ 60° 算前后站位（进攻），≤ 30° 算左右站位（防守），中间算斜线（轮转过渡）
-const PAIR = { fb: '前后站位', lr: '左右站位', diag: '斜线' };
-function pairShape(a, b) {
-  const dx = Math.abs(a[1] - b[1]), dy = Math.abs(a[2] - b[2]);
-  const ang = Math.atan2(dy, dx) * 180 / Math.PI;           // 0° = 和网平行（并排），90° = 垂直于网（一前一后）
-  const kind = ang >= 60 ? 'fb' : ang <= 30 ? 'lr' : 'diag';
-  const front = a[2] > b[2] ? 'A' : 'B';                    // y 越大越靠网
-  return { dx, dy, dist: Math.hypot(dx, dy), ang, kind, front };
 }
 
 function dot(g, x, y, color, label) {      // 当前位置：实心点 + 描边（叠在蓝色热度图上用白圈，否则近端蓝点会淹没），可带字母
@@ -192,12 +145,13 @@ function drawFrame(t = state.time) {
     if (!mine) { const [cx, cy] = px(x, y); g.beginPath(); g.arc(cx, cy, 4, 0, Math.PI * 2); g.lineWidth = 1.5; g.strokeStyle = '#9aa0aa'; g.stroke(); nOther++; }
   }
   let shape = null;
-  if (useAB && ab.A && ab.B) {                 // A、B 连线，中间标距离
-    shape = pairShape(ab.A, ab.B);
+  if (useAB && ab.A && ab.B) {                 // A、B 连线，中间标距离；站位类型由后端算好（ab.pair）
+    const p = ab.pair;
+    shape = p ? { kind: p[1], dist: p[2], dy: p[3], dx: p[4], ang: p[5], front: p[6] } : null;
     const [ax, ay] = px(ab.A[1], ab.A[2]), [bx, by] = px(ab.B[1], ab.B[2]);
     g.strokeStyle = '#ffffff'; g.globalAlpha = 0.85; g.lineWidth = 2;
     g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke(); g.globalAlpha = 1;
-    const label = `${shape.dist.toFixed(1)} 米`;
+    const label = `${Math.hypot(ab.A[1] - ab.B[1], ab.A[2] - ab.B[2]).toFixed(1)} 米`;
     g.font = '11px sans-serif'; g.lineWidth = 3; g.strokeStyle = C.surface;
     g.strokeText(label, (ax + bx) / 2 + 6, (ay + by) / 2 - 4); g.fillStyle = '#fff'; g.fillText(label, (ax + bx) / 2 + 6, (ay + by) / 2 - 4);
   }
@@ -212,34 +166,41 @@ function drawFrame(t = state.time) {
 function pct(a, b) { return b ? `${Math.round(a / b * 100)}%` : '—'; }
 function statsHtml() {
   const s = tv.stats; if (!s) return '';
-  const z = s.zones, n = s.near;
+  const z = s.zones, n = s.near, pr = s.pair;
   return `
     <table>
-      <tr><td>样本</td><td>${s.samples} 个采样时刻（每 ${tv.data.dt} 秒一个，约 ${fmt.mmss(s.samples * tv.data.dt, 0)}）</td></tr>
+      <tr><td>样本</td><td>${s.samples} 个采样时刻（每 ${s.dt} 秒一个，约 ${fmt.mmss(s.samples * s.dt, 0)}）</td></tr>
       <tr><td>近端正好 2 人</td><td>${s.two}/${s.samples}（${pct(s.two, s.samples)}）</td></tr>
       <tr><td>近端前 / 中 / 后场</td><td>${pct(z.front, n)} / ${pct(z.mid, n)} / ${pct(z.back, n)}</td></tr>
       <tr><td>近端左 / 右半边</td><td>${pct(z.left, n)} / ${pct(z.right, n)}</td></tr>
-      ${s.pair?.n ? `
-      <tr><td>两人站位</td><td>前后 ${pct(s.pair.fb, s.pair.n)} · 左右 ${pct(s.pair.lr, s.pair.n)} · 斜线 ${pct(s.pair.diag, s.pair.n)}（${s.pair.n} 个 A、B 都在的时刻）</td></tr>
-      <tr><td>平均相距</td><td>${(s.pair.dist / s.pair.n).toFixed(1)} 米</td></tr>
-      <tr><td>前后站位时谁在前</td><td>A ${pct(s.pair.aFront, s.pair.fb)} · B ${pct(s.pair.fb - s.pair.aFront, s.pair.fb)}</td></tr>` : ''}
+      ${pr?.n ? `
+      <tr><td>两人站位</td><td>前后 ${pct(pr.fb, pr.n)} · 左右 ${pct(pr.lr, pr.n)} · 斜线 ${pct(pr.diag, pr.n)}（${pr.n} 个 A、B 都在的时刻）</td></tr>
+      <tr><td>平均相距</td><td>${pr.dist_mean.toFixed(1)} 米</td></tr>
+      <tr><td>前后站位时谁在前</td><td>A ${pct(pr.a_front, pr.fb)} · B ${pct(pr.fb - pr.a_front, pr.fb)}</td></tr>` : ''}
       ${s.person ? ['A', 'B'].map(k => { const q = s.person[k]; return `
       <tr><td><i class="dotc" style="background:${NEAR_COLORS[k]}"></i>${k} 前 / 中 / 后</td><td>${pct(q.front, q.n)} / ${pct(q.mid, q.n)} / ${pct(q.back, q.n)}（${q.n} 个点）</td></tr>
       <tr><td><i class="dotc" style="background:${NEAR_COLORS[k]}"></i>${k} 左 / 右</td><td>${pct(q.left, q.n)} / ${pct(q.right, q.n)}</td></tr>`; }).join('') : ''}
     </table>
-    <div class="dim small" style="margin-top:4px">两人站位按 A、B 连线和网的夹角分：≥ 60° 前后、≤ 30° 左右、中间算斜线。前中后场按近端半场三等分（每段约 2.23 米）；百分比的分母是近端的脚点数 ${n}（每个采样时刻每人算一个），只用模型检出，没有插值或人工标注。</div>`;
+    <div class="dim small" style="margin-top:4px">两人站位按 A、B 连线和网的夹角分：≥ ${s.rules.pair_fb_deg}° 前后、≤ ${s.rules.pair_lr_deg}° 左右、中间算斜线。前中后场按近端半场三等分（每段约 2.23 米）；百分比的分母是近端的脚点数 ${n}（每个采样时刻每人算一个），只用模型检出，没有插值或人工标注。统计按已保存的分段算。</div>`;
 }
 
 function legendHtml() {
-  const bar = RAMP.map(c => `<span style="background:${c}"></span>`).join('');
+  const who = whoNow(), st = tv.stats;
+  const grad = n => `<span class="bar" style="background:linear-gradient(90deg, rgba(${hexRgb(NEAR_COLORS[n])},.15), ${NEAR_COLORS[n]})"></span>`;
+  let ramp = '';
+  if (tv.heat && st) {
+    ramp = who === 'all'
+      ? `<div class="tv-ramp"><span class="dim small">0</span><span class="bar">${RAMP.map(c => `<span style="background:${c}"></span>`).join('')}</span><span class="dim small">≥${st.heat_max.all.toFixed(1)} 秒/格</span></div>`
+      : (who === 'both' ? ['A', 'B'] : [who]).map(n => `<div class="tv-ramp"><span class="dim small">${n}</span>${grad(n)}<span class="dim small">≥${st.heat_max[n].toFixed(1)} 秒/格</span></div>`).join('')
+        + (who === 'both' ? `<div class="dim small">两人都常站的地方颜色叠加变亮${tv.filter === 'game' || tv.filter === 'cur' ? '' : '。<b>A、B 只在一局之内指同一个人</b>，跨局看建议选“当前这一局”'}</div>` : '');
+  }
   return `
     <div class="tv-legend">
       ${hasNearTracks() ? `<span><i style="background:${NEAR_COLORS.A}"></i>近端 A</span><span><i style="background:${NEAR_COLORS.B}"></i>近端 B</span>`
         : `<span><i style="background:${C.near}"></i>近端（我方）</span>`}
       <span><i style="background:${C.far}"></i>远端（对手）</span>
-      ${tv.heat ? `<span class="dim">格子 ${CELL} 米</span>` : ''}
-    </div>
-    ${tv.heat ? `<div class="tv-ramp"><span class="dim small">0</span><span class="bar">${bar}</span><span class="dim small">≥${tv.gridMax.toFixed(1)} 秒/格</span></div>` : ''}`;
+      ${tv.heat ? `<span class="dim">格子 ${st?.grid.cell ?? 0.25} 米</span>` : ''}
+    </div>${ramp}`;
 }
 
 function layout() {
@@ -256,9 +217,12 @@ function layout() {
   drawFrame();
 }
 
-function refreshHeat() {
+async function refreshHeat() {
   if (!tv.body || state.view !== 'heatmap' || !tv.data) return;
-  computeHeat(); tv.bg = null;
+  try { if (!(await fetchStats())) return; }
+  catch (err) { const el = tv.body?.querySelector('#tvStats'); if (el) el.innerHTML = `<div class="dim">统计失败：${err.message}</div>`; return; }
+  if (!tv.body?.querySelector('#tvStats')) return;
+  tv.bg = null;
   tv.body.querySelector('#tvLegend').innerHTML = legendHtml();
   tv.body.querySelector('#tvStats').innerHTML = statsHtml();
   drawFrame();
@@ -266,14 +230,16 @@ function refreshHeat() {
 
 function hover(e) {
   const tip = tv.body.querySelector('#tvTip');
-  if (!tv.heat || !tv.grid) { tip.style.display = 'none'; return; }
-  const dpr = window.devicePixelRatio || 1;
+  if (!tv.heat || !tv.stats) { tip.style.display = 'none'; return; }
+  const G = tv.stats.grid, dpr = window.devicePixelRatio || 1;
   const x = X0 + e.offsetX * dpr / tv.k, y = Y1 - e.offsetY * dpr / tv.k;
-  const gx = Math.floor((x - X0) / CELL), gy = Math.floor((y - Y0) / CELL);
-  const v = gx >= 0 && gx < NX && gy >= 0 && gy < NY ? tv.grid[gy * NX + gx] : 0;
+  const gx = Math.floor((x - G.x0) / G.cell), gy = Math.floor((y - G.y0) / G.cell);
+  const ok = gx >= 0 && gx < G.nx && gy >= 0 && gy < G.ny, at = k => (ok ? tv.stats.heat[k][gy * G.nx + gx] : 0);
+  const who = whoNow();
+  const vals = who === 'all' ? `所有人 ${at('all').toFixed(1)} 秒` : (who === 'both' ? ['A', 'B'] : [who]).map(n => `${n} ${at(n).toFixed(1)} 秒`).join(' · ');
   tip.style.display = 'block';
   tip.style.left = `${e.offsetX + 12}px`; tip.style.top = `${e.offsetY + 8}px`;
-  tip.textContent = `x ${x.toFixed(1)} 米，y ${y.toFixed(1)} 米（${half(y) === 'near' ? '近端' : '远端'}）· ${v.toFixed(1)} 秒`;
+  tip.textContent = `x ${x.toFixed(1)} 米，y ${y.toFixed(1)} 米（${half(y) === 'near' ? '近端' : '远端'}）· ${vals}`;
 }
 
 let ro = null;
@@ -282,6 +248,7 @@ export default {
   available: v => (!v.has.court ? '需要先在“标定”视图里标定场地' : !v.has.persons ? '需要人体检测：.\\run.bat process ' + v.id : true),
   async render(el, video) {
     tv.body = el;
+    if (!tv.filter) tv.filter = video.has.near_tracks ? 'game' : 'rally';
     el.innerHTML = '<div class="dim">正在换算站位（第一次打开约 5–10 秒）…</div>';
     await Promise.all([ensureData(video.id), video.has.near_tracks ? loadNearTracks(video.id) : null]);
     if (state.view !== 'heatmap' || tv.body !== el) return;
@@ -297,18 +264,17 @@ export default {
       <div id="tvNow" class="small mono" style="margin:4px 0"></div>
       <div id="tvPair" class="small" style="margin:2px 0 4px"></div>
       <h4>站位统计（${FILTERS[tv.filter]}）</h4><div id="tvStats"></div>
-      <div class="dim small" style="margin-top:8px">${hasNearTracks() ? '近端 A、B 只在一分之内区分（A 是这一分出现最多的人），跨分还没对应到同一个人；回合外不分 A、B。' : '还没区分是谁，按网的哪一侧分近端 / 远端。'}远端人小、容易被挡，位置误差比近端大，只作参考。</div>`;
+      <div class="dim small" style="margin-top:8px">${hasNearTracks() ? '同一局里 A、B 指同一个人，换了一局（衣服变了）A、B 就是新的两个人；回合外不分 A、B。' : '还没区分是谁，按网的哪一侧分近端 / 远端。'}远端人小、容易被挡，位置误差比近端大，只作参考。</div>`;
     tv.canvas = el.querySelector('#tvCanvas');
     el.querySelector('#tvHeat').onchange = e => { tv.heat = e.target.checked; refreshHeat(); };
     const who = el.querySelector('#tvWho'); if (who) who.onchange = e => { tv.who = e.target.value; refreshHeat(); };
     el.querySelector('#tvFilter').onchange = e => { tv.filter = e.target.value; el.querySelector('h4').textContent = `站位统计（${FILTERS[tv.filter]}）`; refreshHeat(); };
     tv.canvas.addEventListener('mousemove', hover);
+    tv.vid = video.id;
     tv.canvas.addEventListener('mouseleave', () => { el.querySelector('#tvTip').style.display = 'none'; });
     ro?.disconnect(); ro = new ResizeObserver(() => layout()); ro.observe(el);
-    computeHeat();
-    el.querySelector('#tvLegend').innerHTML = legendHtml();
-    el.querySelector('#tvStats').innerHTML = statsHtml();
     layout();
+    await refreshHeat();
   },
   leave() { ro?.disconnect(); ro = null; tv.canvas = null; tv.bg = null; },
 };
@@ -316,4 +282,4 @@ export default {
 on('frame', t => drawFrame(t));
 on('segments', () => { if (tv.filter !== 'all') refreshHeat(); });
 on('cur', () => { if (tv.filter === 'cur' || tv.filter === 'game') refreshHeat(); });
-on('nearTracks', () => { if (tv.filter === 'game' || tv.who !== 'all' || tv.stats?.person) refreshHeat(); });
+on('nearTracks', () => refreshHeat());   // 分局或 A、B 修正后重新统计
