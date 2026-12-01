@@ -16,7 +16,7 @@ try {
   const ts = S.t0 + k / S.fps;
   await t.js(`(() => { const v = document.getElementById('video'); v.pause(); v.currentTime = ${ts}; })()`); await sleep(700);
   for (const name of ['人框', '球']) {
-    await t.js(`[...document.querySelectorAll('#layerToggles label')].find(l => l.textContent.includes('${name}')).querySelector('input').click()`);
+    await t.js(`[...document.querySelectorAll('#layerToggles label')].find(l => l.textContent.trim() === '${name}').querySelector('input').click()`);
   }
   await sleep(1500);
   const green = await countColor('d[i+1] > 200 && d[i] < 120 && d[i+2] < 160');

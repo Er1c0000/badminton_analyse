@@ -95,7 +95,10 @@ def foot_point(box, kpts, kpt_conf):
 
 def run(video_id: str, sample_fps: float = 10.0, imgsz: int = 960, conf: float = 0.25, kpt_conf: float = 0.3,
         batch: int = 4, workers: int = 4, limit_s: float | None = None,
-        crop: tuple[int, int, int, int] | None = None, tag: str = "", out_csv: Path | None = None) -> Path:
+        crop: tuple[int, int, int, int] | None = None, tag: str = "", out_csv: Path | None = None,
+        start_s: float = 0.0, kpts_out: Path | None = None) -> Path:
+    """kpts_out：另存每个人框的 17 个关节点（npz：t, frame, box, score, kpts[N,17,3] float16），给击球检测、骨架视图用。
+    start_s：从这一秒开始（试跑某一段用）。"""
     video = resolve_video(video_id)
     stem = f"persons_{tag}" if tag else "persons"
     out_csv = out_csv or output_dir(video_id) / f"{stem}.csv"
@@ -111,7 +114,7 @@ def run(video_id: str, sample_fps: float = 10.0, imgsz: int = 960, conf: float =
         s = c.streams.video[0]
         duration = float(c.duration / 1e6) if c.duration else 0.0
         width, height = s.codec_context.width, s.codec_context.height
-    total_s = min(duration, limit_s) if limit_s else duration
+    total_s = (min(duration, limit_s) if limit_s else duration) - start_s
     print(f"[检测] {video_id}：{total_s:.0f} 秒，每秒采样 {sample_fps:g} 帧，输入 {imgsz}，推理设备 {device}"
           + (f"，裁剪区域 {crop}" if crop else ""), flush=True)
 
@@ -142,9 +145,13 @@ def run(video_id: str, sample_fps: float = 10.0, imgsz: int = 960, conf: float =
                 st = c.streams.video[0]
                 st.thread_type = "AUTO"
                 start = float(st.start_time * st.time_base) if st.start_time is not None else 0.0
-                step, next_t = 1.0 / sample_fps, 0.0
+                step, next_t = 1.0 / sample_fps, start_s
+                if start_s > 0:
+                    c.seek(int(max(0.0, start_s - 1.0) / st.time_base), stream=st)
                 for idx, frame in enumerate(c.decode(st)):
                     t = float(frame.time) - start
+                    if start_s > 0:            # seek 之后帧序号要按时间算
+                        idx = int(round(t * float(st.average_rate)))
                     if limit_s is not None and t > limit_s:
                         break
                     if t + 1e-6 < next_t:        # 采样规则和 detect.py 一样
@@ -180,6 +187,7 @@ def run(video_id: str, sample_fps: float = 10.0, imgsz: int = 960, conf: float =
     threading.Thread(target=gpu, daemon=True).start()
     bar = Progress(f"检测 {video_id}（显卡）", total_s, unit="秒", rate_unit="帧/秒")
     t0, n = time.time(), 0
+    K = {"t": [], "frame": [], "box": [], "score": [], "kpts": []}
     with out_csv.open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(FIELDS)
@@ -193,11 +201,17 @@ def run(video_id: str, sample_fps: float = 10.0, imgsz: int = 960, conf: float =
                 for b, sc, k in zip(boxes, scores, kpts):
                     fx, fy, src = foot_point(b, k, kpt_conf)
                     w.writerow([f"{t:.4f}", idx, *(f"{v:.1f}" for v in b), f"{sc:.3f}", f"{fx:.1f}", f"{fy:.1f}", src])
+                    if kpts_out:
+                        K["t"].append(t); K["frame"].append(idx); K["box"].append(b); K["score"].append(sc); K["kpts"].append(k)
                 n += 1
-            bar.update(recs[-1][0], count_inc=len(recs), extra=f"已采样 {n} 帧")
+            bar.update(recs[-1][0] - start_s, count_inc=len(recs), extra=f"已采样 {n} 帧")
     if errors:
         raise RuntimeError(f"检测中途出错：{errors[0]!r}") from errors[0]
     bar.finish(f"共 {n} 帧 -> {out_csv}")
+    if kpts_out:
+        np.savez_compressed(kpts_out, t=np.array(K["t"]), frame=np.array(K["frame"]), box=np.array(K["box"], np.float32).reshape(-1, 4),
+                            score=np.array(K["score"], np.float32), kpts=np.array(K["kpts"], np.float16).reshape(-1, 17, 3))
+        print(f"[检测] 关节点 -> {kpts_out}", flush=True)
     meta = {"video": f"videos/raw/{video.name}", "width": width, "height": height, "duration_s": duration,
             "sample_fps": sample_fps, "imgsz": imgsz, "conf": conf, "kpt_conf": kpt_conf,
             "model": "models/yolo11n-pose.onnx（DirectML）", "device": device, "sampled_frames": n,
@@ -219,9 +233,12 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--batch", type=int, default=4)
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--start", type=float, default=0.0, help="从第几秒开始")
+    ap.add_argument("--kpts", type=Path, default=None, help="另存关节点的 npz 路径")
     a = ap.parse_args()
     crop = tuple(int(v) for v in a.crop.split(",")) if a.crop else None
-    run(a.video_id, a.fps, a.imgsz, limit_s=a.limit, crop=crop, tag=a.tag, out_csv=a.out, batch=a.batch, workers=a.workers)
+    run(a.video_id, a.fps, a.imgsz, limit_s=a.limit, crop=crop, tag=a.tag, out_csv=a.out, batch=a.batch, workers=a.workers,
+        start_s=a.start, kpts_out=a.kpts)
 
 
 if __name__ == "__main__":

@@ -234,6 +234,16 @@ src/badminton_review/
 
 同一局里 A、B 指同一个人；衣服变了就是新的一局。
 
+### 击球（阶段 4）
+
+| 接口 | 输入 | 输出 |
+| --- | --- | --- |
+| `GET /api/<编号>/hits` | | 人工标注：`{video_id, fps, hits: [{t, frame, hitter: A|B|far|null, pos: [x_m, y_m]|null}], done_rallies: [那一分的起点...]}`；没有文件时返回空列表 |
+| `POST /api/<编号>/hits` | 同上（整份） | `{saved: "labels/<编号>_hits.json", count}` |
+| `GET /api/<编号>/hits_auto` | | 自动检测：`{video_id, params, hits: [{t, frame, side: near|far, hitter: A|B|far|near, score, kinds}]}`（`hits` 命令生成，模型原始输出） |
+
+`pos` 是标注时那个近端球员的球场位置，分局修正对调 A、B 后按位置对回。只有 `done_rallies` 里的分才用来算检出率。人工标注每拍有 `src`：manual（手动标）/ auto（自动导入没改）/ auto-edited（自动导入后改了击球人）；`review_s` 记每一分确认花的秒数。
+
 ### 站位分析
 
 `GET /api/<编号>/stats?filter=<筛选>&t=<秒>`

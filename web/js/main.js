@@ -8,9 +8,10 @@ import segmentsView from './views/segments.js';
 import placeholderViews from './views/placeholders.js';
 import calibrateView from './views/calibrate.js';
 import topView from './views/topview.js';
+import hitsView from './views/hits.js';
 import './layers.js';   // 人框 / 脚点、球 两个叠加图层
 
-const VIEWS = [segmentsView, calibrateView, topView, ...placeholderViews];
+const VIEWS = [segmentsView, calibrateView, topView, hitsView, ...placeholderViews];
 const params = new URLSearchParams(location.search);
 
 // ---------- 视图切换 ----------

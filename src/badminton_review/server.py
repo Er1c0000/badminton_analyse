@@ -17,6 +17,9 @@ GET  /api/<编号>/frames/shuttle      叠加层用：每帧的球位置（检�
 GET  /api/<编号>/frames/court        俯视站位用：各采样时刻主场内的人脚点（球场坐标，米）
 GET  /api/<编号>/near_tracks         近端两人每一分的轨迹 A、B、分局、两人相对位置（identity 命令生成）
 GET  /api/<编号>/stats?filter=&t=    站位分析：三张热度图（所有人 / A / B）、分区占比、两人站位统计（analysis.py）
+GET  /api/<编号>/hits                人工标注的击球（labels/<编号>_hits.json）
+POST /api/<编号>/hits                保存人工标注的击球（整份覆盖）
+GET  /api/<编号>/hits_auto           自动检测的击球（hits 命令生成）
 POST /api/<编号>/games               {action: split|join|swap, t}：修正分局 / 对调 A、B，存到 labels/<编号>_games.json
 POST /api/<编号>/court               {from_s, points, dry_run}：拟合并保存场地标定到 configs/<编号>_court.json
 """
@@ -93,6 +96,8 @@ def video_info(vid: str) -> dict:
             "shuttle": (out / "shuttle.csv").exists(),
             "court": (CONFIGS_DIR / f"{vid}_court.json").exists(),
             "near_tracks": (out / "near_tracks.json").exists() or (out / "near_feats.npz").exists(),
+            "hits_manual": (LABELS_DIR / f"{vid}_hits.json").exists(),
+            "hits_auto": (out / "hits_auto.json").exists(),
             "signals": (out / "signals.csv").exists(),
             "roi": (CONFIGS_DIR / f"{vid}_roi.json").exists(),
             "web_data": sorted(p.stem for p in (out / "web").glob("*.json")) if (out / "web").exists() else [],
@@ -280,6 +285,15 @@ class Handler(BaseHTTPRequestHandler):
             if data is None:
                 return self._error(404, f"还没有近端身份数据，先运行 .\\run.bat identity {m.group(1)}")
             return self._json(data)
+        if m := re.fullmatch(rf"/api/{ID_RE}/hits", p):
+            path = LABELS_DIR / f"{m.group(1)}_hits.json"
+            data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"video_id": m.group(1), "hits": [], "done_rallies": []}
+            return self._json(data)
+        if m := re.fullmatch(rf"/api/{ID_RE}/hits_auto", p):
+            path = OUTPUTS_DIR / m.group(1) / "hits_auto.json"
+            if not path.exists():
+                return self._error(404, f"还没有自动击球结果，先运行 .\\run.bat hits {m.group(1)}")
+            return self._file(path)
         if m := re.fullmatch(rf"/api/{ID_RE}/stats", p):
             from .analysis import stats
             vid, q = m.group(1), parse_qs(urlparse(self.path).query)
@@ -311,6 +325,8 @@ class Handler(BaseHTTPRequestHandler):
         if m := re.fullmatch(rf"/api/{ID_RE}/court", p):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
             return self._save_court(m.group(1), data)
+        if m := re.fullmatch(rf"/api/{ID_RE}/hits", p):
+            return self._save_hits(m.group(1), json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8")))
         if m := re.fullmatch(rf"/api/{ID_RE}/games", p):
             return self._edit_games(m.group(1), json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8")))
         if m := re.fullmatch(rf"/api/{ID_RE}/segments", p):
@@ -323,6 +339,21 @@ class Handler(BaseHTTPRequestHandler):
             path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             return self._json({"saved": path.relative_to(ROOT).as_posix()})
         return self._error(404, "not found")
+
+    def _save_hits(self, vid: str, data: dict) -> None:
+        """人工标注的击球：{fps, hits: [{t, frame, hitter: A|B|far|null, pos: [x, y]|null, src: manual|auto|auto-edited}],
+        done_rallies: [起点...], review_s: {起点: 这一分确认花的秒数}}。
+        整份覆盖保存到 labels/<编号>_hits.json（页面每次改动自动保存）。"""
+        hits = data.get("hits")
+        if not isinstance(hits, list) or any(not isinstance(h.get("t"), (int, float)) for h in hits):
+            return self._error(400, "hits 格式不对：需要 [{t, frame, hitter}]")
+        out = {"video_id": vid, "fps": data.get("fps"), "edited": data.get("edited"),
+               "hits": sorted(hits, key=lambda h: h["t"]), "done_rallies": sorted(set(data.get("done_rallies") or [])),
+               "review_s": data.get("review_s") or {}}
+        LABELS_DIR.mkdir(exist_ok=True)
+        path = LABELS_DIR / f"{vid}_hits.json"
+        path.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+        return self._json({"saved": path.relative_to(ROOT).as_posix(), "count": len(hits)})
 
     def _edit_games(self, vid: str, data: dict) -> None:
         """{action: split|join|swap, t: 这一分的起点}：再点一次同样的操作就撤销。存到 labels/<编号>_games.json 并重算。"""

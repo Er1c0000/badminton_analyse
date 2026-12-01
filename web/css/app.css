@@ -97,3 +97,7 @@ kbd { background: #2b2f38; border: 1px solid var(--line); border-radius: 3px; pa
 .near-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 .near-btns button:disabled { opacity: .4; }
 .dotc { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+table.hits tr { cursor: pointer; }
+table.hits tr.sel td { background: var(--panel2); }
+table.hits tr:hover td { background: var(--panel2); }
+.warn { color: #f0b429; font-weight: normal; }

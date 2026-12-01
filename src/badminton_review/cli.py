@@ -49,6 +49,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("video_id")
     p.add_argument("--refresh", action="store_true", help="重新提取外观特征")
 
+    p = sub.add_parser("hits", help="自动检测每一拍的击球（outputs/<编号>/hits_auto.json），需要先有 shuttle_blobs.csv")
+    p.add_argument("video_id")
+
     p = sub.add_parser("launch", help="托管启动工作台（启动工作台.bat 调用它），页面上可一键重启后端")
     p.add_argument("video_id", nargs="?")
     p.add_argument("--port", type=int, default=8000)
@@ -123,6 +126,10 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "identity":
         from .identity import run
         run(args.video_id, refresh=args.refresh)
+
+    elif args.cmd == "hits":
+        from .hits import run as run_hits
+        print(f"[击球] -> {run_hits(args.video_id)}", flush=True)
 
     elif args.cmd == "launch":
         from .launcher import launch

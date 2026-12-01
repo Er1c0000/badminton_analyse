@@ -3,7 +3,8 @@ import { state, on, emit, fmt, toast } from './state.js';
 import { segs } from './segments.js';
 import { COLORS } from './colors.js';
 
-const FRAME = 1 / 30;
+export const FPS = 30;          // 现有素材都是 30 帧
+const FRAME = 1 / FPS;
 export const video = document.getElementById('video');
 const tl = document.getElementById('timeline');
 
@@ -56,6 +57,8 @@ video.addEventListener('pause', () => { document.getElementById('playBtn').textC
 video.addEventListener('loadedmetadata', () => { emit('videoReady', video); drawTimeline(); });
 
 // ---------- 时间轴 ----------
+// 其他模块可以往时间轴上加画东西（比如击球标注的刻度）：timelineHooks.push((ctx, x, w, h) => {...})
+export const timelineHooks = [];
 export function drawTimeline() {
   const dpr = window.devicePixelRatio || 1;
   const w = tl.clientWidth, h = tl.clientHeight;
@@ -74,6 +77,7 @@ export function drawTimeline() {
   // 已核对范围：顶部蓝线
   const rv = segs.reviewedUntil == null ? (segs.list.length ? dur : 0) : segs.reviewedUntil;
   if (rv > 0) { ctx.fillStyle = COLORS.manual; ctx.fillRect(0, 1, x(rv), 3); }
+  for (const hook of timelineHooks) hook(ctx, x, w, h);
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(Math.round(x(state.time)) - 1, 0, 2, h);
   // 每分钟一个刻度

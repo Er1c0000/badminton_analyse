@@ -86,6 +86,19 @@ def decode_heatmap(hm: np.ndarray, sw: int, sh: int, thr: float = 0.5):
     return float(int(mx * sw / hm.shape[1])), float(int(my * sh / hm.shape[0])), score
 
 
+def decode_blobs(hm: np.ndarray, sw: int, sh: int, thr: float = 0.3) -> list[tuple[float, float, float, int]]:
+    """热力图里所有亮块（不只最大的那块）：[(x, y, 峰值, 面积像素), ...]，坐标换算到原片。
+    画面里常有好几个球（邻场的、地上的），只取最大一块会在几个球之间来回跳；后面按轨迹连续性挑出本场的球。"""
+    mask = (hm > thr).astype(np.uint8) * 255
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    out = []
+    for c in contours:
+        x, y, w, h = cv2.boundingRect(c)
+        out.append((float(int((x + w / 2) * sw / hm.shape[1])), float(int((y + h / 2) * sh / hm.shape[0])),
+                    round(float(hm[y:y + h, x:x + w].max()), 3), int(cv2.contourArea(c))))
+    return out
+
+
 def interpolate_short_gaps(rows: list[dict], max_gap: int = 2) -> None:
     i = 0
     while i < len(rows):
@@ -108,7 +121,7 @@ def interpolate_short_gaps(rows: list[dict], max_gap: int = 2) -> None:
 
 
 def run(video_id: str, out_csv: Path | None = None, batch: int = 2, limit_frames: int | None = None,
-        conf_thr: float = 0.5, heat_thr: float = 0.5, workers: int = 6) -> Path:
+        conf_thr: float = 0.5, heat_thr: float = 0.5, workers: int = 6, blobs_csv: Path | None = None) -> Path:
     path = resolve_video(video_id)
     with av.open(str(path)) as c:
         s = c.streams.video[0]
@@ -194,6 +207,10 @@ def run(video_id: str, out_csv: Path | None = None, batch: int = 2, limit_frames
     threading.Thread(target=producer, daemon=True).start()
     threading.Thread(target=gpu_worker, daemon=True).start()
     rows: list[dict] = []
+    blobs_csv = blobs_csv or output_dir(video_id) / "shuttle_blobs.csv"
+    blob_fh = blobs_csv.open("w", newline="", encoding="utf-8")
+    blob_w = csv.writer(blob_fh)
+    blob_w.writerow(["frame_index", "timestamp_s", "x", "y", "peak", "area"])
     bar = Progress(f"球追踪 {video_id}（显卡）", n_frames, unit="帧", rate_unit="帧/秒")
     while (item := heat_q.get()) is not None:
         hms, recs_batch = item
@@ -202,15 +219,19 @@ def run(video_id: str, out_csv: Path | None = None, batch: int = 2, limit_frames
                 if pad:
                     continue
                 x, y, score = decode_heatmap(hm, sw, sh, heat_thr)
+                for bx, by, bp, ba in decode_blobs(hm, sw, sh):
+                    blob_w.writerow([i, f"{ts:.4f}", bx, by, bp, ba])
                 missing = x is None
                 rows.append({"frame_index": i, "timestamp_s": ts, "x": x, "y": y, "confidence": score,
                              "source": "missing" if missing else "detected",
                              "low_confidence": missing or score < conf_thr,
                              "raw_x": x, "raw_y": y, "raw_confidence": score})
         bar.update(len(rows), count_inc=sum(len(r) - sum(p for *_, p in r) for r in recs_batch))
+    blob_fh.close()
     if errors:
         raise RuntimeError(f"球追踪中途出错：{errors[0]!r}") from errors[0]
     bar.finish()
+    print(f"[球追踪] 每帧所有候选点 -> {blobs_csv}", flush=True)
 
     interpolate_short_gaps(rows)
     fields = ["frame_index", "timestamp_s", "x", "y", "confidence", "source", "low_confidence", "raw_x", "raw_y", "raw_confidence"]
@@ -237,9 +258,10 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=None, help="输出 CSV 路径，默认 outputs/<编号>/shuttle.csv")
     ap.add_argument("--batch", type=int, default=2)
     ap.add_argument("--limit", type=int, default=None, help="只处理前 N 帧（试跑）")
+    ap.add_argument("--blobs", type=Path, default=None, help="每帧所有候选点的输出路径，默认 outputs/<编号>/shuttle_blobs.csv")
     ap.add_argument("--workers", type=int, default=6, help="并行缩放的线程数")
     a = ap.parse_args()
-    run(a.video_id, a.out, a.batch, a.limit, workers=a.workers)
+    run(a.video_id, a.out, a.batch, a.limit, workers=a.workers, blobs_csv=a.blobs)
 
 
 if __name__ == "__main__":
