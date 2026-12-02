@@ -1,0 +1,11 @@
+{
+  "params": {
+    "on_threshold": 1.0,
+    "off_threshold": 0.55,
+    "merge_gap_s": 1.0,
+    "min_duration_s": 2.0,
+    "pad_start_s": 1.0,
+    "pad_end_s": 0.5
+  },
+  "note": "2026-12-02 初版：doubles05 的 TrackNet 在多场地画面串球，暂只用球员运动量切割。阈值取旧录像运动量初切参数；145 段、保留 20.1/33.9 分钟，未经过人工验收。运行 segment 时可加 --no-audio（min_hits=0，音频不参与切割）。"
+}
