@@ -1,7 +1,3 @@
-> Sync note: `AGENTS.md` and `CLAUDE.md` are mirrored copies.
-> Keep them byte-identical.
-> Any edit to either file must be applied to the other file in the same change.
-
 # 羽毛球双打复盘工具
 
 羽毛球双打复盘工具，自用、离线、半自动。路线见 [docs/roadmap.md](docs/roadmap.md)，开源方案的验证记录见 [docs/plan.md](docs/plan.md)，素材清单见 [videos/README.md](videos/README.md)。
@@ -37,7 +33,8 @@
 ## 目录约定
 
 ```
-CLAUDE.md
+AGENTS.md      项目协作规则
+CLAUDE.md      已停用的旧规则存档
 docs/          plan.md（验证记录）、roadmap.md（开发计划）
 videos/raw/    原始素材，只读
 videos/clips/  剪出的短片，附 _provenance.json
@@ -47,6 +44,7 @@ outputs/<编号>/ 生成结果，如 outputs/doubles02/composite.mp4
 src/badminton_review/  自己的代码，入口 python -m badminton_review <子命令> <编号>；server.py 是工作台后端
 web/           工作台前端（原生 JS 模块，不用构建工具），方案见 docs/frontend.md
 tests/         验收脚本，如 web_w1.mjs（无界面 Chrome 实际操作页面）
+tools/         本地工具，如 agy_ask.py（Gemini 外部咨询）
 models/        模型权重（yolo11n-pose.pt，SHA256 见 validation/Badminton-Tracker/models/pose_manifest.json）
 启动工作台.bat  双击打开工作台（托管服务，页面上可一键重启后端）
 run.bat        命令行入口，PowerShell 里要写成 .\run.bat segment doubles01
@@ -71,6 +69,16 @@ validation/    第三方基线
 - 输出格式以 roadmap.md 附录里的 `shots.json` 为准，改字段时同步更新附录。
 - 人工修正存成单独的文件（`labels/*_corrections.json`），**不覆盖模型原始输出**。
 
+## 多代理协作
+
+- Sol 主线程负责定方案、明确实现边界和验收条件、检查 diff 和测试结果，并统一向用户汇报。会话支持 Terra 子代理时，将范围明确且能独立验证的代码、脚本或测试交给 Terra 实施。方案变动、跨模块问题和验收口径由 Sol 处理。当前会话无法调度 Terra 时，由 Sol 继续执行。
+- 阶段 4–6 由 Codex 修改项目文件。Gemini 仅按需提供第二意见，用 `python tools/agy_ask.py` 调用本机 Antigravity。常规开发、小修和已经确定口径的实验直接由 Codex 完成。阶段 7 如需开放 Gemini 写入独立前端目录，由用户另行决定。
+  - `--mode advise` 用于产品规则或算法卡壳。提供必要的需求、约束和已核实的指标，让 Gemini 独立给出备选方案。
+  - `--mode ux` 用于核心视图的布局和交互评审。由 Sol 提炼可分享的接口和界面信息，确认截图授权后可附图。
+  - `--mode vision` 用于单帧或拼图排错。默认最多六张，优先拼图。像素尺寸、坐标和时间由 Sol 从本地数据核对。
+- 调用前告知目的、预计用时和日志目录。确认提供给 Gemini 的文字和图片可以外发。脚本在临时目录运行 `agy`，仅复制显式选择的图片，并为本次调用配置拒写、拒绝终端等规则。保留 Codex 按次的沙箱外执行审批方式。问答日志存入被 Git 忽略的 `working/agy_logs/`。
+- Sol 对照实际代码、斜后方机位、DirectML 和实测数据核查建议。若选项涉及明显的体验取舍、阶段优先级或大范围改动，先做可独立完成的部分，再请用户决定。
+
 ## 验证与报告
 
 - 指标在 roadmap.md 里定好的样本上计算。开发集用来调参，**留出集不能用来调参**。
@@ -84,9 +92,11 @@ validation/    第三方基线
 - **绝不能用 `git checkout` 或直接删除来“清理”用户可能编辑过的文件**（`labels/`、`configs/`）。2026-11-29 曾因此把用户在工作台里改过的 doubles02 选区和标注清掉。任何会改动这些文件的操作，都要先备份、后还原，并核对哈希。
 - 换对话或交接时更新 [docs/handoff.md](docs/handoff.md)：当前状态、未提交的改动、用户正在做的事、下一步、容易踩的坑。
 - 每完成一个阶段，在 roadmap.md 里勾选进度，把实测结果和结论写进 plan.md 的验证记录。
+- 汇报先写完成的结果、实测指标和用户能看到的变化。需要用户决定时，把涉及的决定、推荐选项和代价集中列出。
 
 ## 文档
 
 - 文档用中文，写得简洁具体，结论写在前面。引用开源项目时附链接。
 - 视频里有真人：**不要上传视频文件或标注**到任何外部服务，包括 GitHub。新增会产生截图或视频的目录时，要同步更新 `.gitignore`。
 - 例外（用户 2026-11-30 同意）：分析需要时，可以把**少量抽出的截图**（单帧或拼图）发给 Claude API 做判断，不发整段视频。每次实验前说明要发多少张、大概花多少钱。
+- Gemini 截图按次授权。发送含真人画面的单帧、拼图或工作台截图前，先告诉用户接收方是 Gemini、图片数量、用途和预计费用，并取得同意。整段视频、标注文件和原始标注内容不得通过外部咨询发送。

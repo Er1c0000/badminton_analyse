@@ -1,6 +1,4 @@
-> Sync note: `AGENTS.md` and `CLAUDE.md` are mirrored copies.
-> Keep them byte-identical.
-> Any edit to either file must be applied to the other file in the same change.
+> **归档说明（2026-12-03）** 当前项目规则以 [AGENTS.md](AGENTS.md) 为准。本文件保留迁移前的规则正文供查阅，已停止同步。
 
 # 羽毛球双打复盘工具
 

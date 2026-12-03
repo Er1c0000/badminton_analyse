@@ -1,6 +1,14 @@
 # 交接：2026-12-02 doubles05 自动初切后正在人工核对
 
-给下一位 agent：先读根目录 `AGENTS.md`（或与它同步的 `CLAUDE.md`），再读这一页，然后按需查 [roadmap.md](roadmap.md)（阶段表、逐日进度）和 [plan.md](plan.md)（实测数字）。
+给下一位 agent：先读根目录 `AGENTS.md`，再读这一页，然后按需查 [roadmap.md](roadmap.md)（阶段表、逐日进度）和 [plan.md](plan.md)（实测数字）。`CLAUDE.md` 已归档。
+
+## 2026-12-03 协作流程
+
+- 当前 Codex 会话已实际派 Terra 实现 `tools/agy_ask.py`，由 Sol 审查和验收。Gemini 只提供第二意见。Zed 新会话的子代理可用性仍以实际工具列表为准。
+- 包装器从仓库外临时目录调用 Antigravity，只暂存已选的 JPEG/PNG，以单次权限规则拒绝写入、终端操作和读取原仓库。实测 `advise`、`ux`、`vision` 均返回，中文 UTF-8 日志和等待提示正常。首次写入探针在 85 秒超时终止，复测返回 `WRITE_BLOCKED`，两次临时目录均无变化。20 个标注和配置文件的前后 SHA256 一致。
+- 日志位于 `working/agy_logs/`，记录会话 ID。包装器目前每次都开新会话。
+- 用法见 `python tools/agy_ask.py --help`。发真人截图前按 `AGENTS.md` 的 Gemini 条款征得同意；冒烟测试只用了虚构文本和合成图。
+- 协作流程已完成。接手时先继续 doubles05 的片段核对，重新读取自动初切与人工修正文件，再按实际已审核区间做对比。若人工核对区间还不足以支持调参，先记录实测差异，等后续标注。
 
 ## 当前状态（一句话）
 
@@ -8,7 +16,7 @@
 
 ## 工作区状态（2026-12-02 核对）
 
-阶段 4 的代码已在 `55ee3c1` 提交，`origin/main` 曾核对为该提交。本次交接的指令、验证记录、素材清单和 `configs/doubles05_segment.json` 应随本次提交保存；人工标定 `configs/doubles05_court.json` 与选区 `configs/doubles05_roi.json` 留在本地、不纳入提交，避免将人工标注带入日后推送。视频、`outputs/`、`working/` 均不进仓库。不要清理或覆盖用户手工保存的 05 选区和标定；只有用户要求时才推送。上一提交包含：
+阶段 4 的代码已在 `55ee3c1` 提交，`origin/main` 曾核对为该提交。初切交接、验证记录、素材清单和 `configs/doubles05_segment.json` 已在 `a2940a0` 提交。人工标定 `configs/doubles05_court.json` 与选区 `configs/doubles05_roi.json` 留在本地，避免将人工标注带入日后推送。视频、`outputs/`、`working/` 均不进仓库。不要清理或覆盖用户手工保存的 05 选区和标定。阶段 4 的提交包含：
 
 - 新增：`src/badminton_review/hits.py`（击球检测）、`src/badminton_review/shuttle_track.py`（多球轨迹）、`web/js/views/hits.js`（击球视图）、`tests/web_hits.mjs`
 - 修改：`tracknet_dml.py`（每帧输出所有候选点到 `shuttle_blobs.csv`）、`detect_dml.py`（`--start`、`--kpts`）、`server.py`（`/hits`、`/hits_auto` 接口）、`cli.py`（`hits` 命令）、`player.js`（时间轴扩展点、FPS）、`main.js`、`app.css`、`tests/run_web_tests.sh`、`web_layers.mjs`、`web_games.mjs`、CLAUDE.md、roadmap.md、frontend.md
@@ -51,4 +59,4 @@
 - 改了 `src/` 下代码后，页面要“重启后端”；只改 `web/` 就“刷新页面”。
 - 用户的 `labels/`、`configs/` 不许 git checkout 或删除；测试脚本负责备份还原。
 - 测试命令：`bash tests/run_web_tests.sh`（无界面 Chrome，约 5 分钟）；`ONLY="web_hits"` 只跑一个。
-- 长任务用 `Progress` 并让用户看到进度（CLAUDE.md）。
+- 长任务用 `Progress` 并让用户看到进度（AGENTS.md）。
