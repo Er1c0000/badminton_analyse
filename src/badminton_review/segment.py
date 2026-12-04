@@ -180,7 +180,8 @@ def _iou(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return inter / (area_a[:, None] + area_b[None, :] - inter + 1e-9)
 
 
-def load_people_in_court(video_id: str, params: SegmentParams, full: bool = False) -> dict[float, np.ndarray]:
+def load_people_in_court(video_id: str, params: SegmentParams, full: bool = False,
+                         *, window: tuple[float, float] | None = None) -> dict[float, np.ndarray]:
     """按采样时刻分组，返回 {t: M×4 数组 (foot_x, foot_y, height, conf)}，只含主场选区内的人。
     full=True 时返回 M×9 原始行 (t, x1, y1, x2, y2, conf, foot_x, foot_y, far)，far=1 是远端放大检测的框。"""
     out = output_dir(video_id)
@@ -191,6 +192,8 @@ def load_people_in_court(video_id: str, params: SegmentParams, full: bool = Fals
     img_h = (_roi_config(video_id).get("image_size") or [None, None])[1]
     groups: dict[float, list[np.ndarray]] = {}
     for k, arr in enumerate((main, far)):
+        if window is not None:
+            arr = arr[(window[0] <= arr[:, 0]) & (arr[:, 0] <= window[1])]
         arr = np.c_[arr, np.full(len(arr), k)]
         for t in np.unique(arr[:, 0]):
             groups.setdefault(round(float(t), 3), []).append(arr[arr[:, 0] == t])

@@ -101,3 +101,20 @@ table.hits tr { cursor: pointer; }
 table.hits tr.sel td { background: var(--panel2); }
 table.hits tr:hover td { background: var(--panel2); }
 .warn { color: #f0b429; font-weight: normal; }
+
+/* 球路视图 */
+.shots-legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; margin: 6px 0; }
+.shots-court { display: block; width: min(100%, 230px); height: auto; margin: 8px auto; }
+.shots-court text { fill: var(--dim); font-size: 12px; }
+.shots-lines line { stroke: currentColor; stroke-width: 2; opacity: .65; }
+.shots-lines circle { fill: currentColor; }
+.shots-lines g.selected line { stroke-width: 4; opacity: 1; }
+.shots-lines g.selected circle { stroke: white; stroke-width: 2; }
+.shots-list { display: grid; gap: 3px; }
+.shots-list button { text-align: left; font-size: 12px; }
+.shots-list .shot-route { display: block; margin-top: 3px; color: var(--dim); }
+.shots-list button.selected { border-color: var(--cur); background: #3a3220; }
+
+.trajectory-summary { margin: 12px 0; line-height: 1.7; }
+.trajectory-current { margin: 10px 0; }
+.trajectory-events { display: flex; flex-wrap: wrap; gap: 6px; }

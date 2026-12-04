@@ -1,6 +1,6 @@
 // 画面叠加图层：人框和脚点、球的位置和尾迹。用来看清“为什么这一段被切成 / 没切成一分”。
 import { registerLayer, ensureRoiData, roiPolygonAt, redraw } from './overlay.js';
-import { on } from './state.js';
+import { state, on } from './state.js';
 import { loadNearTracks, hasNearTracks, nearAt, NEAR_COLORS } from './neartracks.js';
 
 const data = { persons: null, shuttle: null };
@@ -56,6 +56,7 @@ registerLayer({
 const TRAIL = 12;   // 尾迹：最近 12 帧（约 0.4 秒）
 registerLayer({
   id: 'shuttle', label: '球',
+  drawInView: () => state.view !== 'shuttle',
   available: v => v.has.shuttle || `还没有球追踪，先运行 .\\run.bat process ${v.id}`,
   async load(id) { data.shuttle = await fetch(`/api/${id}/frames/shuttle`).then(r => r.json()); },
   draw(ctx, t, s) {

@@ -22,11 +22,6 @@ const webData = name => v => v.has.web_data.includes(name);
 
 export default [
   placeholder({
-    id: 'shuttle', label: '球轨迹', step: 'W5',
-    what: '当前这一分的球飞行路线叠在画面上，区分模型检出、插值补点和缺失的帧；显示出点率。',
-    needs: [['球追踪（TrackNet）', webData('shuttle'), '待 W5 封装 TrackNet 后生成']],
-  }),
-  placeholder({
     id: 'pose', label: '骨架', step: 'W5',
     what: '选一个人，叠加 17 个关节点，配合 0.25 倍慢放和逐帧看动作。',
     needs: [['带关节点的人体检测', webData('pose'), '待 W5 重跑检测并保存关节点']],

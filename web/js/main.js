@@ -3,15 +3,17 @@ import { state, on, fmt, toast, status } from './state.js';
 import { api, checkBackend, restartBackend } from './api.js';
 import { segs } from './segments.js';
 import { player } from './player.js';
-import { renderToggles, onVideoChanged } from './overlay.js';
+import { renderToggles, onVideoChanged, redraw } from './overlay.js';
 import segmentsView from './views/segments.js';
 import placeholderViews from './views/placeholders.js';
 import calibrateView from './views/calibrate.js';
 import topView from './views/topview.js';
 import hitsView from './views/hits.js';
+import shotsView from './views/shots.js';
+import trajectoryView from './views/trajectory.js';
 import './layers.js';   // 人框 / 脚点、球 两个叠加图层
 
-const VIEWS = [segmentsView, calibrateView, topView, hitsView, ...placeholderViews];
+const VIEWS = [segmentsView, calibrateView, topView, hitsView, shotsView, trajectoryView, ...placeholderViews];
 const params = new URLSearchParams(location.search);
 
 // ---------- 视图切换 ----------
@@ -33,6 +35,8 @@ function showView(id) {
   const prev = VIEWS.find(x => x.id === state.view);
   if (prev && prev !== v && prev.leave) prev.leave();   // 比如离开“标定”时关掉在画面上点选的模式
   state.view = v.id;
+  renderToggles();
+  redraw();
   document.getElementById('panelTitle').textContent = v.title;
   const body = document.getElementById('panelBody');
   const ok = state.video ? v.available(state.video) : true;

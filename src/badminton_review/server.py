@@ -14,6 +14,7 @@ GET  /api/<编号>/data/<名字>          outputs/<编号>/web/<名字>.json（b
 GET  /api/<编号>/court               场地模型、已保存的标定（投影出的场地线、自动选区）、机位段
 GET  /api/<编号>/frames/persons      叠加层用：各采样时刻的人框和脚点
 GET  /api/<编号>/frames/shuttle      叠加层用：每帧的球位置（检出 / 插值 / 缺失）
+GET  /api/<编号>/trajectory         原片像素轨迹窗口（start、end）
 GET  /api/<编号>/frames/court        俯视站位用：各采样时刻主场内的人脚点（球场坐标，米）
 GET  /api/<编号>/near_tracks         近端两人每一分的轨迹 A、B、分局、两人相对位置（identity 命令生成）
 GET  /api/<编号>/stats?filter=&t=    站位分析：三张热度图（所有人 / A / B）、分区占比、两人站位统计（analysis.py）
@@ -280,6 +281,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(_frame_data(m.group(1), m.group(2)))
             except FileNotFoundError as exc:
                 return self._error(404, str(exc))
+        if m := re.fullmatch(rf"/api/{ID_RE}/trajectory", p):
+            from .trajectory import trajectory
+            q = parse_qs(url.query, keep_blank_values=True)
+            try:
+                if len(q.get("start", [])) != 1 or len(q.get("end", [])) != 1:
+                    raise ValueError("需要各提供一个 start 和 end")
+                modes = q.get("mode", ["raw"])
+                if len(modes) != 1:
+                    raise ValueError("只能提供一个 mode")
+                return self._json(trajectory(m.group(1), float(q["start"][0]), float(q["end"][0]), mode=modes[0]))
+            except (ValueError, FileNotFoundError) as exc:
+                return self._error(404 if isinstance(exc, FileNotFoundError) else 400, str(exc))
         if m := re.fullmatch(rf"/api/{ID_RE}/near_tracks", p):
             data = _near_tracks(m.group(1))
             if data is None:
@@ -289,6 +302,12 @@ class Handler(BaseHTTPRequestHandler):
             path = LABELS_DIR / f"{m.group(1)}_hits.json"
             data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"video_id": m.group(1), "hits": [], "done_rallies": []}
             return self._json(data)
+        if m := re.fullmatch(rf"/api/{ID_RE}/shots", p):
+            from .shots import shots
+            try:
+                return self._json(shots(m.group(1)))
+            except FileNotFoundError as exc:
+                return self._error(404, str(exc))
         if m := re.fullmatch(rf"/api/{ID_RE}/hits_auto", p):
             path = OUTPUTS_DIR / m.group(1) / "hits_auto.json"
             if not path.exists():

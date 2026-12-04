@@ -7,6 +7,8 @@
    出发后飞得越远越可信；离人越近越可信。
 3. 动态规划挑一串事件：近端、远端严格轮流（同一边连续两拍按规则就违例了），相邻两拍间隔 MIN_GAP–MAX_GAP 秒，总分最高。
    球同时落在近端、远端某人的击球范围里时两边各留一个候选，由“严格轮流”决定是哪一边。
+   单个候选的贡献设上限，避免多项候选证据叠加时压过整串里的其他击球。
+   两拍由同一条飞行轨迹连接时，按拍间有球点的帧比例加分。
 4. 击球人：近端用近端身份数据（A / B，取框离事件那个人框最近的），远端只记“远端”。
 
 人工标注在 labels/<编号>_hits.json，评估只用“已标完”的分，时刻容差 ±3 帧。
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import json
 import math
+from bisect import bisect_left, bisect_right
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -45,8 +48,10 @@ class HitParams:
     min_gap: float = 0.25        # 相邻两拍最短间隔（秒）
     max_gap: float = 1.8         # 最长间隔（开发集上 1.8 比 2.5 好）
     same_side_penalty: float = 1e9   # 同一边连续两拍：羽毛球规则下不可能（违例这一分就结束了），所以严格禁止（用户 2026-12-01 指出）
-    min_score: float = 1.0       # 事件得分低于这个不选（DP 里每个选中的事件减去它）
+    min_score: float = 2.0       # 动态规划中每选一个事件扣这么多分
+    w_link: float = 1.0          # 轨迹覆盖整个拍间时的加分，部分覆盖按比例给分
     track: TrackParams = field(default_factory=TrackParams)
+    max_event_score: float | None = 3.0  # 序列选择时的单拍得分上限，None 表示不限
 
 
 def _court_H(video_id: str):
@@ -69,11 +74,13 @@ def _kinks(tr: dict, deg: float) -> list[int]:
 
 class _People:
     """按时间查主场内的人框（每秒 10 个采样，取最近的）。"""
-    def __init__(self, video_id: str):
-        self.d = load_people_in_court(video_id, _base_params(video_id), full=True)
+    def __init__(self, video_id: str, *, window: tuple[float, float] | None = None):
+        self.d = load_people_in_court(video_id, _base_params(video_id), full=True, window=window)
         self.t = np.array(sorted(self.d))
 
     def at(self, t: float) -> np.ndarray:
+        if not len(self.t):
+            return np.zeros((0, 9))
         k = int(np.argmin(abs(self.t - t)))
         return self.d[float(self.t[k])] if abs(self.t[k] - t) < 0.1 else np.zeros((0, 9))
 
@@ -84,15 +91,31 @@ def _reach_dist(xy, b, p: HitParams, near: bool = False) -> float:
     return math.hypot(max(rx1 - xy[0], 0, xy[0] - rx2), max(ry1 - xy[1], 0, xy[1] - ry2))
 
 
-def candidates(video_id: str, seg: dict, people: _People, H_at, p: HitParams) -> list[dict]:
+class _Blobs:
+    """一次读取全部球点，按时间索引每一分所需的帧。"""
+    def __init__(self, video_id: str):
+        self.frames, self.times = load_blobs(video_id)
+        self.index = sorted((t, f) for f, t in self.times.items())
+        self.timestamps = [t for t, _ in self.index]
+
+    def window(self, t0: float, t1: float):
+        lo = bisect_left(self.timestamps, t0)
+        hi = bisect_right(self.timestamps, t1)
+        keys = (f for _, f in self.index[lo:hi])
+        frames = {f: self.frames[f] for f in keys}
+        return frames, {f: self.times[f] for f in frames}
+
+
+def candidates(video_id: str, seg: dict, people: _People, H_at, p: HitParams, blobs: _Blobs | None = None) -> list[dict]:
     """一分里的候选事件（已合并），按时间排序。"""
-    frames, times = load_blobs(video_id, seg["start_s"] - 0.3, seg["end_s"] + 0.3)
+    t0, t1 = seg["start_s"] - 0.3, seg["end_s"] + 0.3
+    frames, times = blobs.window(t0, t1) if blobs is not None else load_blobs(video_id, t0, t1)
     if not frames:
         return []
     tracks = [tr for tr in link_tracks(remove_static(frames, 30.0, p.track), p.track) if len(tr["f"]) >= 2]
     tracks = [tr for tr in stitch_tracks(tracks, p.track) if len(tr["f"]) >= p.min_track]
     raw = []
-    for tr in tracks:
+    for track_id, tr in enumerate(tracks):
         n = len(tr["f"]); xy = np.array(tr["xy"])
         kinds = {0: "start", n - 1: "end"}
         for i in _kinks(tr, p.kink_deg):
@@ -125,6 +148,7 @@ def candidates(video_id: str, seg: dict, people: _People, H_at, p: HitParams) ->
                 sp_after = float(np.hypot(*(xy[min(i + 3, n - 1)] - xy[i])) / max(ff[min(i + 3, n - 1)] - ff[i], 1)) if i < n - 1 else 0.0
                 sp_before = float(np.hypot(*(xy[i] - xy[max(i - 3, 0)])) / max(ff[i] - ff[max(i - 3, 0)], 1)) if i > 0 else 0.0
                 raw.append({"f": f, "t": t, "kind": kind, "dist": d[k], "flight": flight, "ambiguous": both,
+                            "track_id": track_id, "track_frames": tr["f"],
                             "side": "far" if want_far else "near", "box": b.tolist(), "foot_m": cy, "xy": xy[i].tolist(),
                             "n_after": n - 1 - i, "n_before": i, "sp_after": sp_after, "sp_before": sp_before,
                             "rel_x": float((xy[i][0] - (b[0] + b[2]) / 2) / bw), "rel_y": float((xy[i][1] - b[1]) / bh), "box_h": float(bh)})
@@ -136,6 +160,7 @@ def candidates(video_id: str, seg: dict, people: _People, H_at, p: HitParams) ->
         if e and c["f"] - e["f_last"] <= p.merge_frames:
             e["kinds"].add(c["kind"]); e["f_last"] = c["f"]; e["dist"] = min(e["dist"], c["dist"]); e["flight"] = max(e["flight"], c["flight"])
             e["n_cand"] += 1
+            e["tracks"][c["track_id"]] = c["track_frames"]
             for k2 in ("n_after", "sp_after"):
                 e[k2] = max(e[k2], c[k2])
             for k2 in ("n_before", "sp_before"):
@@ -144,29 +169,45 @@ def candidates(video_id: str, seg: dict, people: _People, H_at, p: HitParams) ->
                 e["f"], e["t"], e["box"], e["xy"] = c["f"], c["t"], c["box"], c["xy"]
                 e["rel_x"], e["rel_y"], e["box_h"] = c["rel_x"], c["rel_y"], c["box_h"]
         else:
-            events.append({**c, "kinds": {c["kind"]}, "f_last": c["f"], "n_cand": 1})
+            events.append({**c, "kinds": {c["kind"]}, "f_last": c["f"], "n_cand": 1,
+                           "tracks": {c["track_id"]: c["track_frames"]}})
     events.sort(key=lambda e: e["f"])
     for e in events:
         e["score"] = (p.w_start * ("start" in e["kinds"]) + p.w_end * ("end" in e["kinds"]) + p.w_kink * ("kink" in e["kinds"])
                       + p.w_flight * math.log1p(e["flight"] / 50) - p.w_dist * e["dist"]
                       + (p.far_bonus if e["ambiguous"] and e["side"] == "far" else 0.0))
-        e["kinds"] = sorted(e["kinds"]); del e["f_last"]
-    return events
+        e["kinds"] = sorted(e["kinds"]); del e["f_last"], e["track_id"], e["track_frames"]
+    # 补出来的窗口供连轨使用，击球只在当前分的边界容差内参与选择。
+    return [e for e in events if seg["start_s"] - 0.05 <= e["t"] <= seg["end_s"] + 0.05]
+
+
+def _flight_coverage(earlier: dict, later: dict) -> float:
+    """两拍共用的单条轨迹里，取拍间实际出点比例最高的那条。"""
+    tracks = earlier.get("tracks", {})
+    first, last = earlier["f"], later["f"]
+    covered = 0
+    for track_id in tracks.keys() & later.get("tracks", {}).keys():
+        frames = tracks[track_id]
+        covered = max(covered, bisect_right(frames, last) - bisect_left(frames, first))
+    return covered / (last - first + 1)
 
 
 def select(events: list[dict], p: HitParams) -> list[dict]:
-    """动态规划：近端、远端轮流，间隔 min_gap–max_gap 秒，总分最高（每个选中的事件减 min_score）。"""
+    """动态规划选择近远端交替的序列，兼顾事件得分和拍间飞行证据。"""
     n = len(events)
     if not n:
         return []
-    best = [e["score"] - p.min_score for e in events]
+    cap = p.max_event_score if p.max_event_score is not None else math.inf
+    scores = [min(e["score"], cap) for e in events]
+    best = [score - p.min_score for score in scores]
     prev = [-1] * n
     for j in range(n):
         for i in range(j):
             dt = events[j]["t"] - events[i]["t"]
             if dt < p.min_gap or dt > p.max_gap:
                 continue
-            gain = best[i] + events[j]["score"] - p.min_score - (p.same_side_penalty if events[i]["side"] == events[j]["side"] else 0)
+            gain = best[i] + scores[j] - p.min_score - (p.same_side_penalty if events[i]["side"] == events[j]["side"] else 0)
+            gain += p.w_link * _flight_coverage(events[i], events[j])
             if gain > best[j]:
                 best[j], prev[j] = gain, i
     j = int(np.argmax(best))
@@ -207,9 +248,10 @@ def detect(video_id: str, p: HitParams | None = None, only: list[dict] | None = 
     people, H_at = _People(video_id), _court_H(video_id)
     tp = output_dir(video_id) / "near_tracks.json"
     tracks = json.loads(tp.read_text(encoding="utf-8")) if tp.exists() else None
+    blobs = _Blobs(video_id)
     out = []
     for seg in only or load_final_segments(video_id):
-        for e in select(candidates(video_id, seg, people, H_at, p), p):
+        for e in select(candidates(video_id, seg, people, H_at, p, blobs), p):
             out.append({"t": round(e["t"], 4), "frame": e["f"], "side": e["side"], "hitter": _hitter(e, tracks),
                         "score": round(e["score"], 2), "kinds": e["kinds"]})
     return out
@@ -253,10 +295,11 @@ def run(video_id: str) -> Path:
     tp = output_dir(video_id) / "near_tracks.json"
     tracks = json.loads(tp.read_text(encoding="utf-8")) if tp.exists() else None
     segs = load_final_segments(video_id)
+    blobs = _Blobs(video_id)
     bar = Progress(f"击球检测 {video_id}", len(segs), unit=" 分", rate_unit=" 分/秒")
     hits = []
     for k, seg in enumerate(segs):
-        for e in select(candidates(video_id, seg, people, H_at, p), p):
+        for e in select(candidates(video_id, seg, people, H_at, p, blobs), p):
             hits.append({"t": round(e["t"], 4), "frame": e["f"], "side": e["side"], "hitter": _hitter(e, tracks),
                          "score": round(e["score"], 2), "kinds": e["kinds"]})
         bar.update(k + 1, extra=f"{len(hits)} 拍")

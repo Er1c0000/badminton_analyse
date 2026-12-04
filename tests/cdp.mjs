@@ -10,17 +10,23 @@ export async function launch({ outDir = 'working/test', port = 9333, width = 160
   mkdirSync(outDir, { recursive: true });
   const proc = spawn(CHROME, [
     '--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${resolve(outDir, 'chrome-profile')}`,
-    '--autoplay-policy=no-user-gesture-required', `--window-size=${width},${height}`, '--mute-audio', 'about:blank',
-  ], { stdio: 'ignore' });
-  let ws;
+    '--autoplay-policy=no-user-gesture-required', `--window-size=${width},${height}`, '--mute-audio', '--enable-logging=stderr', 'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  let ws, chromeLog = '';
+  proc.stderr.setEncoding('utf8');
+  proc.stderr.on('data', chunk => { chromeLog = (chromeLog + chunk).slice(-3000); });
   for (let i = 0; i < 80 && !ws; i++) {
     try {
       const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === 'page');
       if (page) ws = new WebSocket(page.webSocketDebuggerUrl);
     } catch {}
+    if (proc.exitCode !== null) break;
     if (!ws) await sleep(500);
   }
-  if (!ws) throw new Error('Chrome 没有启动');
+  if (!ws) {
+    proc.kill();
+    throw new Error(`Chrome 没有启动（退出码 ${proc.exitCode ?? '未知'}）\n${chromeLog.trim()}`);
+  }
   await new Promise(r => ws.addEventListener('open', r, { once: true }));
   let id = 0; const pending = new Map();
   ws.addEventListener('message', ev => {

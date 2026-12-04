@@ -33,7 +33,7 @@ export function redraw(t = state.time) {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const scale = video.videoWidth ? video.clientWidth / video.videoWidth : 1;
   for (const l of layers) {
-    if (state.layers[l.id] && loaded[l.id] === state.video?.id) {
+    if ((l.viewDraw ? l.viewDraw() : state.layers[l.id] && loaded[l.id] === state.video?.id) && (!l.drawInView || l.drawInView())) {
       ctx.save(); l.draw(ctx, t, scale); ctx.restore();
     }
   }
@@ -63,6 +63,7 @@ export function renderToggles() {
   const box = document.getElementById('layerToggles');
   box.querySelectorAll('label, button').forEach(x => x.remove());
   for (const l of layers) {
+    if (l.viewDraw || (l.drawInView && !l.drawInView())) continue;
     const ok = state.video ? l.available(state.video) : false;
     const lab = document.createElement('label');
     lab.className = ok === true ? '' : 'na';

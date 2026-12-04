@@ -5,7 +5,7 @@
 //   Y 导入这一分的自动检测结果（模型给候选，人工确认：多的按 D 删，漏的按 H 补，击球人错了按 1 / 2 / 3 改）
 // 每一拍记来源 src：manual 手动标 / auto 自动导入没改 / auto-edited 自动导入后改了击球人；每一分记确认花的秒数 review_s。
 // 每次改动自动保存到 labels/<编号>_hits.json。近端 A、B 同时记下那个人当时的球场位置，分局修正对调 A、B 后也能按位置对回。
-import { state, on, fmt, toast } from '../state.js';
+import { state, on, emit, fmt, toast } from '../state.js';
 import { segs } from '../segments.js';
 import { video, player, FPS, timelineHooks, drawTimeline } from '../player.js';
 import { registerLayer, redraw } from '../overlay.js';
@@ -32,10 +32,12 @@ function save() {               // 改动后 0.4 秒自动保存
   H.dirty = true; clearTimeout(H.timer);
   H.timer = setTimeout(async () => {
     try {
-      const r = await fetch(`/api/${H.vid}/hits`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const videoId = H.vid;
+      const r = await fetch(`/api/${videoId}/hits`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fps: FPS, hits: H.hits, done_rallies: H.done, review_s: H.review, edited: new Date().toISOString() }) });
       const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText);
       H.dirty = false; refresh();
+      emit('hits-saved', videoId);
     } catch (err) { toast(`击球标注保存失败：${err.message}`); }
   }, 400);
   refresh(); drawTimeline(); redraw();
